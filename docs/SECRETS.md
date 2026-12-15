@@ -170,6 +170,55 @@ Deployment for the GraphQL server) — or a controller such as Stakater Reloader
 that watches the Secret and rolls the workload for you. Keep the old credential
 valid until the slowest consumer has moved.
 
+## Webhook secret encryption key: `WEBHOOK_SECRET_ENCRYPTION_KEY`
+
+The GraphQL server has to sign every webhook delivery with the webhook's own
+signing secret, so it stores those secrets encrypted rather than hashed. This
+variable is the key that encrypts them (`graphql-server/src/webhooks.ts`).
+
+**What it does.** When it is set, each signing secret is stored as
+`enc:v1:<iv>:<tag>:<ciphertext>`, AES-256-GCM with a random IV. The AES key is
+the SHA-256 of the variable's value, so any high-entropy string works. When it
+is unset, new secrets are stored as `plain:<secret>`. That is acceptable for
+local development only, and every production deployment should set it.
+
+**Generating it.** Use 32 random bytes:
+
+```bash
+openssl rand -hex 32
+# or
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+**Storing it.** Keep it in the same secret store as the database password, and
+never in a ConfigMap, the compose file or the repository. Unlike the database
+variables above, it is read **only from the environment**: there is no
+`WEBHOOK_SECRET_ENCRYPTION_KEY_FILE`. Deliver it as an environment variable from
+a Secret (for example `envFrom`/`secretKeyRef` on Kubernetes).
+
+**Losing or changing it.** There is one key and no key id in the stored value,
+so a server started with a different key cannot decrypt any existing
+`enc:v1:` row. Delivery to those webhooks then fails until they are
+re-registered. Back the key up with the database backups: a database restore
+without its key restores webhooks that can no longer be signed.
+
+**Rotating it.** There is no in-place rotation yet (#575 tracks rotating a
+single webhook's signing secret). Until there is, a rotation is a planned
+change:
+
+1. Generate the new key and keep the old one.
+2. While the old key is still configured, export each webhook's URL, network
+   and filter (`GET /webhooks` per API key). Each owner keeps their own copy of
+   the plaintext signing secret from registration time.
+3. Switch the deployment to the new key and roll the GraphQL server, as
+   described under [Rotation](#rotation).
+4. Delete and re-register each webhook. Registration returns a new signing
+   secret, which the owner must install on their receiving side.
+5. Discard the old key once no `enc:v1:` row written with it remains.
+
+Rows stored as `plain:` before the key was first set stay readable after it is
+set, but they stay in plaintext until the webhook is re-registered.
+
 ## What is not a secret
 
 To keep the distinction clear:
