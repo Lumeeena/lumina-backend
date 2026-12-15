@@ -74,6 +74,9 @@ test('registerWebhook persists to DB, scopes by api_key_id, and survives restart
   const stored: Array<Record<string, unknown>> = [];
   const fakePool = {
     query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('COUNT(*)')) {
+        return { rows: [{ count: stored.filter((r) => r['api_key_id'] === params[0]).length }], rowCount: 1 };
+      }
       if (sql.includes('INSERT INTO webhook_registrations')) {
         const row = {
           id: params[0],
@@ -119,6 +122,50 @@ test('registerWebhook persists to DB, scopes by api_key_id, and survives restart
   assert.equal(await deleteWebhook(fakePool, 8, created.id), false);
   assert.equal(await deleteWebhook(fakePool, 7, created.id), true);
   assert.equal((await listWebhooks(fakePool, 7)).length, 0);
+});
+
+test('registerWebhook refuses a registration past the per-key limit', async () => {
+  const stored: Array<Record<string, unknown>> = [];
+  const fakePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('COUNT(*)')) {
+        return { rows: [{ count: stored.filter((r) => r['api_key_id'] === params[0]).length }], rowCount: 1 };
+      }
+      if (sql.includes('INSERT INTO webhook_registrations')) {
+        const row = {
+          id: params[0],
+          api_key_id: params[1],
+          network: params[2],
+          url: params[3],
+          secret_ciphertext: params[4],
+          filter: JSON.parse(String(params[5])),
+          active: true,
+          failure_count: 0,
+          last_delivery_at: null,
+          created_at: new Date(),
+        };
+        stored.push(row);
+        return { rows: [row], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+  const deps = { lookup: PUBLIC_DNS, encryptionKey: 'test-key', maxPerKey: 2 };
+  const register = (apiKeyId: number) =>
+    registerWebhook(fakePool, { apiKeyId, url: 'https://hooks.example.com/events' }, deps);
+
+  await register(7);
+  await register(7);
+  await assert.rejects(() => register(7), (err: unknown) => {
+    assert.ok(err instanceof WebhookValidationError);
+    assert.match((err as Error).message, /at most 2 webhooks per API key/);
+    return true;
+  });
+  assert.equal(stored.length, 2);
+
+  // The limit is per key: another key can still register.
+  await register(8);
+  assert.equal(stored.length, 3);
 });
 
 test('dispatchWebhookEvent signs payload, retries with backoff, records attempts, and dead-letters', async () => {

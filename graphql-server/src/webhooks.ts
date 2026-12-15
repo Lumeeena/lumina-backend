@@ -322,6 +322,14 @@ function mapDelivery(row: WebhookDeliveryRow): WebhookDeliveryRecord {
 
 // ─── Persisted CRUD (scoped to owning API key) ────────────────────────────────
 
+/** Default for WEBHOOK_MAX_PER_KEY: each webhook adds an outbound request per matching event. */
+export const DEFAULT_MAX_WEBHOOKS_PER_KEY = 25;
+
+export function maxWebhooksPerKey(raw = process.env['WEBHOOK_MAX_PER_KEY']): number {
+  const n = Number(raw);
+  return raw !== undefined && Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_WEBHOOKS_PER_KEY;
+}
+
 export async function registerWebhook(
   pool: Pick<Pool, 'query'>,
   input: {
@@ -331,8 +339,19 @@ export async function registerWebhook(
     network?: string;
     filter?: WebhookFilter;
   },
-  deps: { lookup?: DnsLookupFn; encryptionKey?: string } = {}
+  deps: { lookup?: DnsLookupFn; encryptionKey?: string; maxPerKey?: number } = {}
 ): Promise<CreatedWebhookRegistration> {
+  const maxPerKey = deps.maxPerKey ?? maxWebhooksPerKey();
+  const { rows: countRows } = await pool.query<{ count: number | string }>(
+    `SELECT COUNT(*)::int AS count FROM webhook_registrations WHERE api_key_id = $1`,
+    [input.apiKeyId]
+  );
+  if (Number(countRows[0]?.count ?? 0) >= maxPerKey) {
+    throw new WebhookValidationError(
+      `Webhook limit reached: at most ${maxPerKey} webhooks per API key. Delete one before registering another.`
+    );
+  }
+
   const validatedUrl = await validateWebhookUrl(input.url, deps.lookup);
   const plaintextSecret = input.secret?.trim() || randomBytes(32).toString('hex');
   const secretCiphertext = encryptWebhookSecret(plaintextSecret, deps.encryptionKey);
