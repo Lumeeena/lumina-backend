@@ -52,6 +52,10 @@ This document is the authoritative data dictionary for the Lumina PostgreSQL dat
 24. [account_threshold_changes](#24-account_threshold_changes)
 25. [account_state_history](#25-account_state_history)
 26. [effects](#26-effects)
+27. [sponsorships](#27-sponsorships)
+28. [soroban_ttl](#28-soroban_ttl)
+29. [processed_operation_handlers](#29-processed_operation_handlers)
+30. [contract_deployments](#30-contract_deployments)
 
 ---
 
@@ -491,3 +495,74 @@ Horizon effects: what each operation did to each account it touched (one payment
 | `details` | `JSONB` | No | `'{}'` | JSONB Object | Horizon (type-specific fields) | The effect's type-specific fields, verbatim (amounts as decimal strings). |
 | `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
 | `indexed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Wall-clock time the row was written. |
+
+---
+
+### 27. `sponsorships`
+Reserve-sponsorship relationships tracked from Horizon operations that carry a sponsor. One row represents the current sponsor for a sponsored entry (account, trustline, data entry, offer, signer, or claimable balance) on a network. Written by the indexer when it processes sponsorship-bearing operations and `revoke_sponsorship`; read by GraphQL account/sponsorship queries.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `sponsor` | `TEXT` | No | None | Stellar address (`G...`) | Horizon (`sponsor`) | Account currently paying the reserve for the sponsored entry. |
+| `sponsored_id` | `TEXT` | No (PK) | None | Composite identifier | Internal (derived from operation) | Identifier of the sponsored entry. Format depends on `sponsored_type` (e.g. account address; `account:asset_type:code:issuer` for a trustline; `account:data_name` for a data entry; `account:offer_id` for an offer; `account:signer_key` for a signer; claimable balance id for a balance). |
+| `sponsored_type` | `TEXT` | No (PK) | None | String enum | Internal (derived from operation) | Kind of sponsored entry: `account`, `trustline`, `data`, `offer`, `signer`, or `claimable_balance`. |
+| `ledger` | `BIGINT` | No | None | Ledger sequence | Horizon / operation context | Ledger sequence of the operation that created or last transferred this sponsorship. |
+| `created_at` | `TIMESTAMPTZ` | No | None | ISO 8601 UTC | Horizon (`created_at`) | Timestamp of the operation that established/updated the sponsorship (or current time when unavailable). |
+| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
+
+**Keys & indexes:** Primary key `(sponsored_type, sponsored_id, network)`. Indexes `idx_sponsorships_sponsor (sponsor, network)`, `idx_sponsorships_type (sponsored_type, network)`, and `idx_sponsorships_by_sponsored (network, sponsored_id)` support lookups by sponsor, by type, and by sponsored entry.
+
+**Write path:** `indexer/src/db.ts` (`processSponsorshipOperation`, `processRevokeSponsorshipOperation`) inserts/updates on sponsorship-bearing operations and deletes on `revoke_sponsorship`.
+
+---
+
+### 28. `soroban_ttl`
+Soroban ledger-entry time-to-live (TTL) tracking. Stores the latest known expiry for a ledger key observed via `restore_footprint` / `extend_footprint_ttl` operations, so the indexer/API can answer when an entry is scheduled to expire.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `key` | `TEXT` | No (PK) | None | Base64 XDR (`LedgerKey`) | Soroban operation footprint | Base64-encoded XDR ledger key whose TTL is being tracked. |
+| `contract_id` | `TEXT` | Yes | None | Contract address (`C...`) | Decoded from ledger key (when contract data) | Contract that owns the key, when the key is a contract data entry; `NULL` for malformed/unsupported keys or when the contract cannot be derived. |
+| `live_until_ledger` | `BIGINT` | Yes | None | Ledger sequence | Soroban operation (`extend_to`) | Ledger sequence through which the entry remains live; `NULL` when an expiry is not known (e.g. restore/unsupported case recorded without a fabricated expiry). |
+| `last_ledger` | `BIGINT` | No | None | Ledger sequence | Indexer context | Ledger sequence of the operation that produced this record. |
+| `operation_type` | `TEXT` | No | None | Operation type string | Horizon/Soroban operation type | Operation that set the TTL: `restore_footprint` or `extend_footprint_ttl`. |
+| `created_at` | `TIMESTAMPTZ` | No | None | ISO 8601 UTC | Horizon (`created_at`) | Timestamp of the operation that reported the TTL. |
+| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
+
+**Keys & indexes:** Primary key `(key, network)`. Indexes `idx_soroban_ttl_contract (contract_id, network)` and `idx_soroban_ttl_expiry (live_until_ledger, network)` support lookups by contract and by expiry.
+
+**Write path:** `indexer/src/db.ts` (`processSorobanTTLOperation`) upserts on `restore_footprint` / `extend_footprint_ttl` operations, updating the expiry and preserving an existing `contract_id` when a new decode yields none.
+
+---
+
+### 29. `processed_operation_handlers`
+Idempotency markers recording which per-operation effect handlers have already been applied. Because the indexer may replay a ledger, additive handlers (asset/volume/trustline effects and liquidity-pool effects) claim an operation here so replayed operations are not applied twice.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `operation_id` | `TEXT` | No (PK) | None | 64-bit Integer string | Horizon (`id`) | Operation whose handler side effects were applied. |
+| `handler` | `TEXT` | No (PK) | None | String enum | Internal | Handler name; constrained to `asset` or `liquidity_pool`. |
+| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
+| `processed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Wall-clock time the handler was first marked processed. |
+
+**Keys & indexes:** Primary key `(operation_id, handler, network)`. No secondary indexes (lookups are by primary key).
+
+**Write path:** `indexer/src/db.ts` (`claimOperationHandler`) inserts a marker before applying handler effects; a conflicting insert means the handler already ran. Migration `024_operation_effect_idempotency` backfills markers for previously processed operations (excluding pending dead-letter rows) to keep historical aggregates stable across replays.
+
+---
+
+### 30. `contract_deployments`
+Soroban smart contract deployment records. One row per deployed contract instance on a network, capturing who deployed it, the WASM it runs, and when it appeared on-chain. Read by GraphQL contract/deployment queries.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `contract_id` | `TEXT` | No (PK) | None | Contract address (`C...`) | Soroban/Horizon contract deployment | Deployed contract instance identifier. |
+| `deployer` | `TEXT` | No | None | Stellar address (`G...` / `C...`) | Soroban/Horizon deployment source | Account/contract that deployed the contract. |
+| `wasm_hash` | `TEXT` | No | None | Hex hash | Soroban/Horizon deployment | Hash of the WASM code the contract was instantiated from. |
+| `deployed_ledger` | `INTEGER` | No | None | Ledger sequence | Soroban/Horizon | Ledger sequence in which the contract was deployed. |
+| `deployed_at` | `TIMESTAMPTZ` | No | `now()` | ISO 8601 UTC | Internal / ingestion time | Timestamp recorded for the deployment row (ingestion time; defaults to row creation). |
+
+**Keys & indexes:** Primary key `(network, contract_id)`. Indexes `idx_contract_deployments_by_wasm (network, wasm_hash)`, `idx_contract_deployments_by_ledger (network, deployed_ledger DESC)`, and `idx_contract_deployments_by_deployer (network, deployer)` support lookups by WASM, by recency, and by deployer.
+
+**Write path:** Schema/migration-defined (`db/schema.sql`, migration `017_signers_sponsorship_contracts_rollups`). Exposed via GraphQL reads in `graphql-server/src/db.ts` (`getContractDeployment` / `getContracts` / `getContractsPage` / `getSharedWasmContracts`). (No indexer insert path is present in this workspace; rows are expected to be populated by the deployment/indexing pipeline that writes this table.)
