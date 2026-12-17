@@ -52,10 +52,11 @@ This document is the authoritative data dictionary for the Lumina PostgreSQL dat
 24. [account_threshold_changes](#24-account_threshold_changes)
 25. [account_state_history](#25-account_state_history)
 26. [effects](#26-effects)
-27. [api_usage](#27-api_usage)
-28. [backfill_progress](#28-backfill_progress)
-29. [contract_deployments](#29-contract_deployments)
-30. [indexer_cursors](#30-indexer_cursors)
+27. [admin_operations](#27-admin_operations)
+28. [api_usage](#28-api_usage)
+29. [backfill_progress](#29-backfill_progress)
+30. [contract_deployments](#30-contract_deployments)
+31. [indexer_cursors](#31-indexer_cursors)
 
 ---
 
@@ -498,7 +499,22 @@ Horizon effects: what each operation did to each account it touched (one payment
 
 ---
 
-### 27. `api_usage`
+### 27. `admin_operations`
+Audit log of administrative commands executed against the indexer (e.g. manual resets, cursor adjustments). Each row records one command invocation, its arguments, outcome, and timestamp.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `id` | `BIGSERIAL` | No (PK) | Auto-inc | Integer ID | Internal | Primary key identifier. |
+| `network` | `TEXT` | No | None | Text name | Internal | Network the command was executed against (e.g. `'mainnet'`, `'testnet'`). |
+| `command` | `TEXT` | No | None | Command name | Internal | Name of the administrative command invoked. |
+| `arguments` | `JSONB` | No | None | JSONB Object | Internal | Key-value parameters supplied to the command. |
+| `success` | `BOOLEAN` | No | None | Boolean | Internal | Whether the command completed successfully (`true`) or failed (`false`). |
+| `details` | `TEXT` | Yes | None | Free text | Internal | Additional diagnostic output or error message from the command execution. |
+| `executed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Timestamp when the command was executed. |
+
+---
+
+### 28. `api_usage`
 Per-request telemetry log for API key usage. Each row records one GraphQL request, enabling per-key rate analysis and performance monitoring.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
@@ -512,7 +528,7 @@ Per-request telemetry log for API key usage. Each row records one GraphQL reques
 
 ---
 
-### 28. `backfill_progress`
+### 29. `backfill_progress`
 Tracks the state of historical backfill jobs that re-index a range of ledgers. One row per `(network, start_ledger, end_ledger)` range.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
@@ -526,7 +542,7 @@ Tracks the state of historical backfill jobs that re-index a range of ledgers. O
 
 ---
 
-### 29. `contract_deployments`
+### 30. `contract_deployments`
 Records Soroban smart contract deployments, capturing the deployer, WASM hash, and ledger at which each contract was deployed.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
@@ -540,7 +556,7 @@ Records Soroban smart contract deployments, capturing the deployer, WASM hash, a
 
 ---
 
-### 30. `indexer_cursors`
+### 31. `indexer_cursors`
 Persistent cursor positions for each indexer worker. Each row stores how far a given worker (`purpose`) has advanced on a given `network`, enabling crash recovery and resume.
 
 | Column | Type | Nullable | Default | Units / Format | Source | Description |
