@@ -980,3 +980,93 @@ CREATE INDEX IF NOT EXISTS idx_effects_account
 -- effects(account, type): the same feed narrowed to one effect type.
 CREATE INDEX IF NOT EXISTS idx_effects_account_type
     ON effects (account, type, network, ledger DESC, id DESC);
+
+
+
+diff --git a/db/migrations/20261217193000_effects_index_review.down.sql b/db/migrations/20261217193000_effects_index_review.down.sql
+new file mode 100644
+index 0000000..8d49ee1
+--- /dev/null
++++ b/db/migrations/20261217193000_effects_index_review.down.sql
+@@ -0,0 +1,3 @@
++DROP INDEX IF EXISTS idx_effects_created_at;
++
++DELETE FROM schema_migrations WHERE version = '20261217193000_effects_index_review';
+diff --git a/db/migrations/20261217193000_effects_index_review.sql b/db/migrations/20261217193000_effects_index_review.sql
+new file mode 100644
+index 0000000..fb90c97
+--- /dev/null
++++ b/db/migrations/20261217193000_effects_index_review.sql
+@@ -0,0 +1,35 @@
++-- Migration 20261217193000: effects index review.
++-- Run with: psql $DATABASE_URL -f db/migrations/20261217193000_effects_index_review.sql
++--
++-- Every statement that touches `effects`, with EXPLAIN (ANALYZE, BUFFERS) on
++-- PostgreSQL 16 and 4M synthetic rows (300k accounts, one holding 5% of rows,
++-- two networks):
++--
++--   effects(account)            idx_effects_account         0.2 ms  keep
++--   effects(account, cursor)    idx_effects_account         0.1 ms  keep
++--   effects(account, type)      idx_effects_account_type    0.3 ms  keep
++--   INSERT ... ON CONFLICT      effects_pkey                        keep
++--   retention DELETE by time    SEQUENTIAL SCAN             858 ms  add index
++--
++-- Added: idx_effects_created_at. The retention prune (indexer/src/retention.ts)
++-- filters on created_at alone and ends each round with a batch that finds
++-- nothing, which read the whole table. With the index that batch takes 0.2 ms,
++-- and a 10,000-row batch went from 426 ms to 29 ms. It costs 26 MB, next to
++-- 1.9 GB for the other three. Retention is off by default, so zero scans on
++-- this index are expected until RETENTION_EFFECTS_DAYS is set.
++--
++-- Dropped: nothing. idx_effects_account_type looks redundant with
++-- idx_effects_account, but without it a rare type on a busy account took
++-- 110 ms, and a type the account never had became a sequential scan. Without
++-- idx_effects_account the plain feed of a busy account is a sequential scan.
++--
++-- CONCURRENTLY so the build does not block the indexer's writes. If a build is
++-- interrupted it leaves an INVALID index, which IF NOT EXISTS then skips: run
++-- DROP INDEX idx_effects_created_at before retrying.
++
++CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_effects_created_at
++    ON effects (created_at DESC);
++
++INSERT INTO schema_migrations (version, applied_at)
++VALUES ('20261217193000_effects_index_review', NOW())
++ON CONFLICT (version) DO NOTHING;
+diff --git a/db/schema.sql b/db/schema.sql
+index 3db69d3..b284d68 100644
+--- a/db/schema.sql
++++ b/db/schema.sql
+@@ -980,3 +980,8 @@ CREATE INDEX IF NOT EXISTS idx_effects_account
+ -- effects(account, type): the same feed narrowed to one effect type.
+ CREATE INDEX IF NOT EXISTS idx_effects_account_type
+     ON effects (account, type, network, ledger DESC, id DESC);
++
++-- Serves the retention prune (`created_at < cutoff`), not an API query. See
++-- migrations/20261217193000_effects_index_review.sql for the measurements.
++CREATE INDEX IF NOT EXISTS idx_effects_created_at
++    ON effects (created_at DESC);
+diff --git a/docs/MIGRATION_ROLLBACK.md b/docs/MIGRATION_ROLLBACK.md
+index 44f4644..c033947 100644
+--- a/docs/MIGRATION_ROLLBACK.md
++++ b/docs/MIGRATION_ROLLBACK.md
+@@ -77,6 +77,7 @@ The following migrations are strictly **irreversible** in place and will be reje
+ | `023_remove_placeholder_contract_interfaces` | — | Irreversible; removes fabricated placeholder interfaces. |
+ | `024_operation_effect_idempotency` | `024_operation_effect_idempotency.down.sql` | Drops replay markers; a later ledger replay can reapply additive effects. |
+ | `025_sponsorship_metadata_and_trustline_cleanup` | `025_sponsorship_metadata_and_trustline_cleanup.down.sql` | Recreates the removed trustline history table empty, restores the old sponsorship key, and removes issuer metadata refresh timestamps and error state. |
++| `20261217193000_effects_index_review` | `20261217193000_effects_index_review.down.sql` | Drops the `effects` chain-time index; the retention prune on `effects` goes back to a sequential scan. |
+ 
+ ---
+ 
+diff --git a/graphql-server/src/migrations.ts b/graphql-server/src/migrations.ts
+index b94ef15..b44a627 100644
+--- a/graphql-server/src/migrations.ts
++++ b/graphql-server/src/migrations.ts
+@@ -119,6 +119,7 @@ const CONCURRENT_MIGRATIONS = new Set([
+   '019_operations_index_review',
+   '020_claimable_balances_listing',
+   '021_ledger_audit_window_index',
++  '20261217193000_effects_index_review',
+ ]);
+ 
+ async function recordMigration(client: PoolClient, version: string): Promise<void> {
