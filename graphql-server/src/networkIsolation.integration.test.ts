@@ -39,6 +39,7 @@ import { createSubscriptionResolvers, type SubscriptionContext } from './subscri
 import { resolveNetworks, type NetworkRegistry } from './networks';
 import type { IndexedNotification } from './notifications';
 import type { LedgerNotifier } from './pubsub';
+import { getOrderBookFromDb, getPriceHistoryFromDb, getTradesFromDb } from './db';
 
 const DATABASE_URL = process.env['TEST_DATABASE_URL'];
 const skip = DATABASE_URL ? false : 'TEST_DATABASE_URL is not set';
@@ -1069,4 +1070,133 @@ test('sponsoredAccountsPage resolves and paginates within the requested network'
     cursor: testnet.pageInfo.cursor,
   }, ctx);
   assert.deepEqual(nextTestnet.items, []);
+});
+
+// ── Trades, order book and price history ─────────────────────────────────────
+//
+// Both networks trade the same pair and share a trade id, at different prices
+// and amounts. A query that drops the network filter returns the other network's
+// levels, candles or trades, and the numbers below then fail.
+
+const TRADE_TIME = '2026-01-01T12:00:00Z';
+const TRADE_SHARED_ID = 'tr_isolation_shared';
+const PAIR_BASE = ASSET;
+const PAIR_COUNTER = 'XLM';
+const TRADE_SEEDS = {
+  mainnet: [
+    { id: TRADE_SHARED_ID, price: '0.1000000', amount: '100.0000000' },
+    { id: 'tr_isolation_mainnet_only', price: '0.2000000', amount: '50.0000000' },
+  ],
+  testnet: [
+    { id: TRADE_SHARED_ID, price: '0.5000000', amount: '7.0000000' },
+    { id: 'tr_isolation_testnet_only', price: '0.6000000', amount: '3.0000000' },
+  ],
+} as const;
+
+async function clearTrades(): Promise<void> {
+  await pool.query(`DELETE FROM trades WHERE id LIKE 'tr_isolation_%'`);
+}
+
+async function seedTrades(): Promise<void> {
+  for (const network of ['mainnet', 'testnet'] as const) {
+    for (const trade of TRADE_SEEDS[network]) {
+      await pool.query(
+        `INSERT INTO trades (
+           id, paging_token, ledger_close_time, trade_type,
+           base_account, base_amount, base_asset_type, base_asset_code, base_asset_issuer,
+           counter_account, counter_amount, counter_asset_type, counter_asset_code, counter_asset_issuer,
+           base_is_seller, price, network
+         ) VALUES ($1, $2, $3, 'orderbook',
+           $4, $5, 'credit_alphanum12', 'USDC', $6,
+           $7, $8, 'native', NULL, NULL,
+           true, $9, $10)`,
+        [
+          trade.id,
+          `${trade.id}-paging`,
+          TRADE_TIME,
+          ACCOUNT,
+          trade.amount,
+          ISSUER,
+          COUNTERPARTY,
+          (Number(trade.amount) * Number(trade.price)).toFixed(7),
+          trade.price,
+          network,
+        ]
+      );
+    }
+  }
+}
+
+before(async () => {
+  if (skip) return;
+  await clearTrades();
+  await seedTrades();
+});
+
+after(async () => {
+  if (skip) return;
+  await clearTrades();
+});
+
+test('trades returns only the requested network, including for the shared trade id', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const mainnet = await getTradesFromDb(pool, MAINNET.toLowerCase(), { limit: 20, baseAsset: { assetType: 'credit_alphanum12', assetCode: 'USDC', assetIssuer: ISSUER } });
+  const testnet = await getTradesFromDb(pool, TESTNET.toLowerCase(), { limit: 20, baseAsset: { assetType: 'credit_alphanum12', assetCode: 'USDC', assetIssuer: ISSUER } });
+
+  assert.deepEqual(
+    mainnet.map(t => t.id).sort(),
+    TRADE_SEEDS.mainnet.map(t => t.id).sort(),
+    'a mainnet trades query returned a testnet trade'
+  );
+  assert.deepEqual(
+    testnet.map(t => t.id).sort(),
+    TRADE_SEEDS.testnet.map(t => t.id).sort(),
+    'a testnet trades query returned a mainnet trade'
+  );
+
+  const mainnetShared = mainnet.find(t => t.id === TRADE_SHARED_ID);
+  const testnetShared = testnet.find(t => t.id === TRADE_SHARED_ID);
+  assert.equal(Number(mainnetShared?.price), 0.1, 'mainnet shared trade must carry the mainnet price');
+  assert.equal(Number(testnetShared?.price), 0.5, 'testnet shared trade must carry the testnet price');
+});
+
+test('order book aggregates only the requested network levels', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const mainnet = await getOrderBookFromDb(pool, 'mainnet', PAIR_BASE, PAIR_COUNTER, 10);
+  const testnet = await getOrderBookFromDb(pool, 'testnet', PAIR_BASE, PAIR_COUNTER, 10);
+
+  const levels = (book: { bids: { price: string; amount: string }[]; asks: { price: string; amount: string }[] }) =>
+    [...book.bids, ...book.asks]
+      .map(l => ({ price: Number(l.price), amount: Number(l.amount) }))
+      .sort((a, b) => a.price - b.price);
+
+  assert.deepEqual(levels(mainnet), [
+    { price: 0.1, amount: 100 },
+    { price: 0.2, amount: 50 },
+  ], 'the mainnet order book must hold only mainnet levels');
+  assert.deepEqual(levels(testnet), [
+    { price: 0.5, amount: 7 },
+    { price: 0.6, amount: 3 },
+  ], 'the testnet order book must hold only testnet levels');
+});
+
+test('price history is built only from the requested network trades', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const from = new Date('2026-01-01T11:00:00Z');
+  const to = new Date('2026-01-01T13:00:00Z');
+
+  const mainnet = await getPriceHistoryFromDb(pool, 'mainnet', PAIR_BASE, PAIR_COUNTER, from, to, 3600);
+  const testnet = await getPriceHistoryFromDb(pool, 'testnet', PAIR_BASE, PAIR_COUNTER, from, to, 3600);
+
+  const traded = (candles: typeof mainnet) => candles.filter(c => c.volume !== null && Number(c.volume) > 0);
+  const totalVolume = (candles: typeof mainnet) => traded(candles).reduce((sum, c) => sum + Number(c.volume), 0);
+  const highest = (candles: typeof mainnet) => Math.max(...traded(candles).map(c => Number(c.high)));
+  const lowest = (candles: typeof mainnet) => Math.min(...traded(candles).map(c => Number(c.low)));
+
+  assert.equal(totalVolume(mainnet), 150, 'mainnet volume must exclude testnet trades');
+  assert.equal(totalVolume(testnet), 10, 'testnet volume must exclude mainnet trades');
+  assert.equal(highest(mainnet), 0.2, 'mainnet candles must not carry the testnet high');
+  assert.equal(lowest(testnet), 0.5, 'testnet candles must not carry the mainnet low');
+});
+
+test('a trade filtered by an asset the network does not list returns nothing for that network', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  const other = await getTradesFromDb(pool, 'testnet', { limit: 20, counterAsset: { assetType: 'credit_alphanum4', assetCode: 'EURC', assetIssuer: ISSUER } });
+  assert.deepEqual(other, []);
 });

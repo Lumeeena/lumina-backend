@@ -56,6 +56,21 @@ BEGIN
 END
 $$;
 
+\d account_threshold_changes
+
+-- Usage and size: run against a real deployment
+SELECT indexrelname, idx_scan, pg_size_pretty(pg_relation_size(indexrelid)) AS size
+FROM pg_stat_user_indexes
+WHERE relname = 'account_threshold_changes';
+
+-- Candidates: index a is covered by the leading columns of index b
+SELECT a.indexrelid::regclass AS maybe_redundant, b.indexrelid::regclass AS covered_by
+FROM pg_index a
+JOIN pg_index b ON a.indrelid = b.indrelid AND a.indexrelid <> b.indexrelid
+WHERE a.indrelid = 'account_threshold_changes'::regclass
+  AND NOT a.indisunique AND a.indpred IS NULL AND b.indpred IS NULL
+  AND b.indkey::text || ' ' LIKE a.indkey::text || ' %';
+
 -- NOINHERIT like the service roles: the only privileges that matter are the
 -- ones granted directly below and in section 2.
 ALTER ROLE lumina_backup WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT PASSWORD :'backup_password';
