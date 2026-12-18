@@ -2,16 +2,23 @@ import { Pool } from 'pg';
 import { resolveDatabaseUrl } from '@lumina/shared';
 import { loadMigrations, runMigrations } from './migrations';
 
-async function main() {
-  const command = process.argv[2];
+export async function runMigrateCommand(
+  command: string | undefined,
+  pool: Pool,
+  log: (line: string) => void = console.log,
+): Promise<void> {
   if (command !== 'up' && command !== 'status') {
     throw new Error('Usage: migrate <up|status>');
   }
+  const status = await runMigrations(pool, loadMigrations(), command === 'up');
+  log(`Applied: ${status.applied.length ? status.applied.join(', ') : '(none)'}`);
+  log(`Pending: ${status.pending.length ? status.pending.join(', ') : '(none)'}`);
+}
+
+async function main() {
   const pool = new Pool({ connectionString: resolveDatabaseUrl() ?? 'postgresql://localhost:5432/lumina' });
   try {
-    const status = await runMigrations(pool, loadMigrations(), command === 'up');
-    console.log(`Applied: ${status.applied.length ? status.applied.join(', ') : '(none)'}`);
-    console.log(`Pending: ${status.pending.length ? status.pending.join(', ') : '(none)'}`);
+    await runMigrateCommand(process.argv[2], pool);
   } finally { await pool.end(); }
 }
 
