@@ -52,7 +52,7 @@ function usage(): never {
 }
 
 /** Pull `--network <name>` and `--force` out of the arguments. */
-function parseFlags(args: string[]): { network: string; force: boolean; rest: string[] } {
+export function parseFlags(args: string[]): { network: string; force: boolean; rest: string[] } {
   const rest: string[] = [];
   let network = process.env['NETWORK'] ?? 'mainnet';
   let force = false;
@@ -268,7 +268,10 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(err => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+// Run the CLI only when executed directly, so tests can import the helpers.
+if (require.main === module) {
+  main().catch(err => {
+    console.error(err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
