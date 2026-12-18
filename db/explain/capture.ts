@@ -15,6 +15,25 @@
  *
  * ## Warm-up
  *
+ -- All indexes on the table, with definitions and size
+SELECT i.indexrelid::regclass AS index_name,
+       pg_get_indexdef(i.indexrelid) AS definition,
+       i.indisunique, i.indisprimary, i.indisvalid,
+       pg_size_pretty(pg_relation_size(i.indexrelid)) AS size,
+       s.idx_scan
+FROM pg_index i
+JOIN pg_stat_user_indexes s ON s.indexrelid = i.indexrelid
+WHERE i.indrelid = 'claimable_balances'::regclass
+ORDER BY s.idx_scan;
+
+-- Redundant candidates: same leading columns as another index
+SELECT a.indexrelid::regclass AS maybe_redundant, b.indexrelid::regclass AS covered_by
+FROM pg_index a
+JOIN pg_index b ON a.indrelid = b.indrelid AND a.indexrelid <> b.indexrelid
+WHERE a.indrelid = 'claimable_balances'::regclass
+  AND NOT a.indisunique AND NOT a.indisprimary
+  AND a.indkey::int2[] = (b.indkey::int2[])[1:array_length(a.indkey::int2[],1)]
+  AND a.indpred IS NOTain DISTINCT FROM b.indpred;
  * The plan that gets recorded should be the plan for a warm cache, the way it
  * is in production. So every entry runs once with no recording, then again with
  * it. The cost is roughly double; the alternative is a first-page plan that

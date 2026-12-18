@@ -1070,3 +1070,167 @@ test('sponsoredAccountsPage resolves and paginates within the requested network'
   }, ctx);
   assert.deepEqual(nextTestnet.items, []);
 });
+
+// ---------------------------------------------------------------------------
+// Liquidity pools, effects, claimable balances and top accounts (#689-#692).
+//
+// Each block seeds the same keys on both networks with a different value per
+// network, then asserts that a query for one network returns only that network's
+// row, carrying that network's value. Removing the `network` filter from a query
+// makes the other network's value show up in the result and fails the assertion.
+// ---------------------------------------------------------------------------
+
+const EXTRA_POOL = 'pool_isolation_lp';
+const EXTRA_EFFECT = 'eff_isolation_lp';
+const EXTRA_EFFECT_ACCOUNT = 'GEFFECT_ISOLATION';
+const EXTRA_BALANCE = 'cb_isolation_lp';
+const EXTRA_TOP_HASH = 'tx_isolation_top';
+const TOP_MAIN_ONLY = 'GTOP_MAINNET_ONLY';
+const TOP_TEST_ONLY = 'GTOP_TESTNET_ONLY';
+const TOP_SHARED = 'GTOP_SHARED';
+
+/** Per-network values. Each one is distinctive, so a leak shows up as a wrong number. */
+const EXTRA_SPECS = [
+  {
+    network: 'mainnet',
+    reserve: '1111.0000000',
+    effectAmount: '5.0000000',
+    claimableAmount: '11.0000000',
+    operations: { [TOP_MAIN_ONLY]: 3, [TOP_SHARED]: 1 },
+  },
+  {
+    network: 'testnet',
+    reserve: '9999.0000000',
+    effectAmount: '7.0000000',
+    claimableAmount: '99.0000000',
+    operations: { [TOP_TEST_ONLY]: 1, [TOP_SHARED]: 2 },
+  },
+] as const;
+
+async function clearExtraRows(): Promise<void> {
+  for (const network of ['mainnet', 'testnet']) {
+    await pool.query(`DELETE FROM operations WHERE transaction_hash = $1 AND network = $2`, [EXTRA_TOP_HASH, network]);
+    await pool.query(`DELETE FROM transactions WHERE hash = $1 AND network = $2`, [EXTRA_TOP_HASH, network]);
+    await pool.query(`DELETE FROM liquidity_pools WHERE pool_id = $1 AND network = $2`, [EXTRA_POOL, network]);
+    await pool.query(`DELETE FROM effects WHERE id = $1 AND network = $2`, [EXTRA_EFFECT, network]);
+    await pool.query(`DELETE FROM claimable_balances WHERE balance_id = $1 AND network = $2`, [EXTRA_BALANCE, network]);
+  }
+}
+
+async function seedExtraRows(): Promise<void> {
+  await clearExtraRows();
+  for (const spec of EXTRA_SPECS) {
+    const n = spec.network;
+    await pool.query(
+      `INSERT INTO ledgers (sequence, closed_at, transaction_count, operation_count, network)
+       VALUES ($1, NOW(), 1, 1, $2)
+       ON CONFLICT (sequence, network) DO NOTHING`,
+      [SHARED_LEDGER, n]
+    );
+    await pool.query(
+      `INSERT INTO liquidity_pools (pool_id, asset_a, asset_b, fee_bp, reserve_a, reserve_b, total_shares, last_ledger, network)
+       VALUES ($1, 'native', $2, 30, $3, '1.0000000', '1.0000000', $4, $5)
+       ON CONFLICT (pool_id, network) DO UPDATE SET reserve_a = EXCLUDED.reserve_a`,
+      [EXTRA_POOL, ASSET, spec.reserve, SHARED_LEDGER, n]
+    );
+    await pool.query(
+      `INSERT INTO effects (id, paging_token, operation_id, ledger, account, type, type_i, created_at, details, network)
+       VALUES ($1, 'pt-isolation', 'op_isolation_lp', $2, $3, 'account_credited', 2, '2026-01-01T12:00:00Z', $4::jsonb, $5)
+       ON CONFLICT (id, network) DO UPDATE SET details = EXCLUDED.details`,
+      [EXTRA_EFFECT, SHARED_LEDGER, EXTRA_EFFECT_ACCOUNT, JSON.stringify({ amount: spec.effectAmount, asset_type: 'native' }), n]
+    );
+    await pool.query(
+      `INSERT INTO claimable_balances (balance_id, asset, amount, sponsor, claimants, status, created_ledger, created_at, network)
+       VALUES ($1, 'native', $2, NULL, '[]'::jsonb, 'unclaimed', $3, '2026-01-01T12:00:00Z', $4)
+       ON CONFLICT (balance_id, network) DO UPDATE SET amount = EXCLUDED.amount`,
+      [EXTRA_BALANCE, spec.claimableAmount, SHARED_LEDGER, n]
+    );
+    await pool.query(
+      `INSERT INTO transactions (hash, ledger, created_at, source_account, fee_charged, operation_count, successful, network)
+       VALUES ($1, $2, '2026-01-01T12:00:00Z', $3, 100, 1, true, $4)
+       ON CONFLICT (hash, network) DO NOTHING`,
+      [EXTRA_TOP_HASH, SHARED_LEDGER, TOP_SHARED, n]
+    );
+    let index = 0;
+    for (const [account, count] of Object.entries(spec.operations)) {
+      for (let i = 0; i < count; i++) {
+        index++;
+        await pool.query(
+          `INSERT INTO operations (id, type, transaction_hash, ledger, created_at, source_account, details, network)
+           VALUES ($1, 'payment', $2, $3, '2026-01-01T12:00:00Z', $4, '{}'::jsonb, $5)
+           ON CONFLICT (id, network) DO NOTHING`,
+          [`op_isolation_top_${n}_${index}`, EXTRA_TOP_HASH, SHARED_LEDGER, account, n]
+        );
+      }
+    }
+  }
+}
+
+test('liquidity pools stay inside the requested network', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  await seedExtraRows();
+  const ctx = context();
+
+  const mainnet = await resolvers.Query.liquidityPool(undefined, { network: MAINNET, poolId: EXTRA_POOL }, ctx);
+  const testnet = await resolvers.Query.liquidityPool(undefined, { network: TESTNET, poolId: EXTRA_POOL }, ctx);
+  assert.ok(mainnet && testnet, 'both networks hold the pool');
+  assert.ok(JSON.stringify(mainnet).includes('1111'), 'mainnet reserve is missing');
+  assert.ok(!JSON.stringify(mainnet).includes('9999'), 'a mainnet pool query returned the testnet reserve');
+  assert.ok(JSON.stringify(testnet).includes('9999'), 'testnet reserve is missing');
+  assert.ok(!JSON.stringify(testnet).includes('1111'), 'a testnet pool query returned the mainnet reserve');
+
+  const listed = await resolvers.Query.liquidityPools(undefined, { network: MAINNET, limit: 100 }, ctx);
+  assert.ok(!JSON.stringify(listed).includes('9999'), 'the pool list for mainnet returned a testnet reserve');
+});
+
+test('effects stay inside the requested network', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  await seedExtraRows();
+  const ctx = context();
+
+  const mainnet = await resolvers.Query.effects(undefined, { network: MAINNET, account: EXTRA_EFFECT_ACCOUNT, limit: 10 }, ctx);
+  const testnet = await resolvers.Query.effects(undefined, { network: TESTNET, account: EXTRA_EFFECT_ACCOUNT, limit: 10 }, ctx);
+
+  assert.deepEqual(mainnet.items.map((e) => e.id), [EXTRA_EFFECT]);
+  assert.deepEqual(testnet.items.map((e) => e.id), [EXTRA_EFFECT]);
+  for (const item of mainnet.items) assert.equal(item.network, 'mainnet', 'a mainnet effects query returned a testnet effect');
+  for (const item of testnet.items) assert.equal(item.network, 'testnet', 'a testnet effects query returned a mainnet effect');
+  assert.ok(JSON.stringify(mainnet.items).includes(EXTRA_SPECS[0].effectAmount), 'mainnet effect amount is missing');
+  assert.ok(!JSON.stringify(mainnet.items).includes(EXTRA_SPECS[1].effectAmount), 'a mainnet effects query returned the testnet amount');
+  assert.ok(JSON.stringify(testnet.items).includes(EXTRA_SPECS[1].effectAmount), 'testnet effect amount is missing');
+  assert.ok(!JSON.stringify(testnet.items).includes(EXTRA_SPECS[0].effectAmount), 'a testnet effects query returned the mainnet amount');
+});
+
+test('claimable balances stay inside the requested network', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  await seedExtraRows();
+  const ctx = context();
+
+  const mainnet = await resolvers.Query.claimableBalances(undefined, { network: MAINNET, includeClaimed: true, limit: 100 }, ctx);
+  const testnet = await resolvers.Query.claimableBalances(undefined, { network: TESTNET, includeClaimed: true, limit: 100 }, ctx);
+
+  const mainRows = mainnet.items.filter((b) => b.balanceId === EXTRA_BALANCE);
+  const testRows = testnet.items.filter((b) => b.balanceId === EXTRA_BALANCE);
+  assert.equal(mainRows.length, 1, 'the mainnet balance is missing or duplicated');
+  assert.equal(testRows.length, 1, 'the testnet balance is missing or duplicated');
+  assert.equal(mainRows[0]!.network, 'mainnet', 'a mainnet query returned the testnet balance');
+  assert.equal(testRows[0]!.network, 'testnet', 'a testnet query returned the mainnet balance');
+  assert.ok(JSON.stringify(mainnet.items).includes(EXTRA_SPECS[0].claimableAmount), 'mainnet amount is missing');
+  assert.ok(!JSON.stringify(mainnet.items).includes(EXTRA_SPECS[1].claimableAmount), 'a mainnet query returned the testnet amount');
+});
+
+test('top accounts count only the requested network operations', { skip, timeout: TEST_TIMEOUT_MS }, async () => {
+  await seedExtraRows();
+  const ctx = context();
+
+  const mainnet = await resolvers.Query.topAccounts(undefined, { network: MAINNET, window: 'all', limit: 100 }, ctx);
+  const testnet = await resolvers.Query.topAccounts(undefined, { network: TESTNET, window: 'all', limit: 100 }, ctx);
+  const countOf = (rows: { account: string; operationCount: number }[], account: string) =>
+    rows.find((r) => r.account === account)?.operationCount;
+
+  // The shared account has 1 operation on mainnet and 2 on testnet.
+  assert.equal(countOf(mainnet, TOP_SHARED), 1, 'mainnet counted the wrong operations for the shared account');
+  assert.equal(countOf(testnet, TOP_SHARED), 2, 'testnet counted the wrong operations for the shared account');
+  // Each network-only account appears only on its own network.
+  assert.equal(countOf(mainnet, TOP_MAIN_ONLY), 3, 'mainnet-only account is missing or miscounted');
+  assert.equal(countOf(testnet, TOP_MAIN_ONLY), undefined, 'a testnet top-accounts query returned a mainnet-only account');
+  assert.equal(countOf(testnet, TOP_TEST_ONLY), 1, 'testnet-only account is missing or miscounted');
+  assert.equal(countOf(mainnet, TOP_TEST_ONLY), undefined, 'a mainnet top-accounts query returned a testnet-only account');
+});
