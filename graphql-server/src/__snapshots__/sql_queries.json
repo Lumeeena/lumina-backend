@@ -1,4 +1,12 @@
 {
+  "getAccountOperationsInLedger_default": {
+    "sql": "SELECT id, network, type, transaction_hash, ledger, created_at, source_account, jsonb_build_object( 'from', details->'from', 'to', details->'to', 'amount', details->'amount', 'asset_type', details->'asset_type', 'asset_code', details->'asset_code', 'asset_issuer', details->'asset_issuer', 'starting_balance', details->'starting_balance', 'funder', details->'funder', 'account', details->'account', 'into', details->'into', 'offer_id', details->'offer_id', 'price', details->'price', 'selling_asset_type', details->'selling_asset_type', 'selling_asset_code', details->'selling_asset_code', 'selling_asset_issuer', details->'selling_asset_issuer', 'buying_asset_type', details->'buying_asset_type', 'buying_asset_code', details->'buying_asset_code', 'buying_asset_issuer', details->'buying_asset_issuer', 'bump_to', details->'bump_to', 'name', details->'name', 'value', details->'value' ) AS details FROM operations WHERE ledger = $1 AND network = $3 AND ( source_account = $2 OR details->>'from' = $2 OR details->>'to' = $2 OR details->>'account' = $2 OR details->>'funder' = $2 ) ORDER BY id ASC",
+    "paramCount": 3
+  },
+  "getAccountTransactions_representative": {
+    "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3",
+    "paramCount": 3
+  },
   "getAccountsFromDb": {
     "sql": "SELECT address, network, sequence, subentry_count, last_modified_ledger, num_sponsored, num_sponsoring, balances, flags, thresholds FROM accounts WHERE address = ANY($1::text[]) AND network = $2",
     "paramCount": 2
@@ -47,6 +55,10 @@
     "sql": "SELECT id, network, type, contract_id, ledger, created_at, paging_token, topics, value, transaction_hash FROM contract_events WHERE contract_id = $1 AND network = $2 AND $3 = ANY(topics) AND (ledger, id) < ($4::bigint, $5::text) ORDER BY ledger DESC, id DESC LIMIT $6",
     "paramCount": 6
   },
+  "getLatestLedgerFromDb_default": {
+    "sql": "SELECT sequence, network, closed_at, transaction_count, operation_count, base_fee, base_reserve FROM ledgers WHERE network = $1 ORDER BY sequence DESC LIMIT 1",
+    "paramCount": 1
+  },
   "getLedgerBySequence": {
     "sql": "SELECT sequence, network, closed_at, transaction_count, operation_count, base_fee, base_reserve FROM ledgers WHERE sequence = $1 AND network = $2",
     "paramCount": 2
@@ -62,6 +74,18 @@
   "getLedgers_forward": {
     "sql": "SELECT sequence, network, closed_at, transaction_count, operation_count, base_fee, base_reserve FROM ledgers WHERE network = $1 AND (sequence) < ($2::bigint) ORDER BY sequence DESC LIMIT $3",
     "paramCount": 3
+  },
+  "getLiquidityPoolFromDb_default": {
+    "sql": "SELECT pool_id, asset_a, asset_b, fee_bp, reserve_a, reserve_b, total_shares, network FROM liquidity_pools WHERE network = $1 AND pool_id = $2",
+    "paramCount": 2
+  },
+  "getLiquidityPoolsFromDb_cursor": {
+    "sql": "SELECT pool_id, asset_a, asset_b, fee_bp, reserve_a, reserve_b, total_shares, network FROM liquidity_pools WHERE network = $1 AND (total_shares, pool_id) < ($2::numeric, $3::text) ORDER BY reserve_a DESC, reserve_b DESC, pool_id LIMIT $4",
+    "paramCount": 4
+  },
+  "getLiquidityPoolsFromDb_default": {
+    "sql": "SELECT pool_id, asset_a, asset_b, fee_bp, reserve_a, reserve_b, total_shares, network FROM liquidity_pools WHERE network = $1 ORDER BY reserve_a DESC, reserve_b DESC, pool_id LIMIT $2",
+    "paramCount": 2
   },
   "getNetworkStats_default": {
     "sql": "SELECT bucket_start, transaction_count, operation_count, active_accounts, total_volume::text AS total_volume FROM activity_rollups WHERE network = $1 AND granularity = $2 AND bucket_start >= $3 AND bucket_start < $4 ORDER BY bucket_start ASC LIMIT $5",
@@ -102,6 +126,14 @@
   "getOperations_forward": {
     "sql": "SELECT id, network, type, transaction_hash, ledger, created_at, source_account, jsonb_build_object( 'from', details->'from', 'to', details->'to', 'amount', details->'amount', 'asset_type', details->'asset_type', 'asset_code', details->'asset_code', 'asset_issuer', details->'asset_issuer', 'starting_balance', details->'starting_balance', 'funder', details->'funder', 'account', details->'account', 'into', details->'into', 'offer_id', details->'offer_id', 'price', details->'price', 'selling_asset_type', details->'selling_asset_type', 'selling_asset_code', details->'selling_asset_code', 'selling_asset_issuer', details->'selling_asset_issuer', 'buying_asset_type', details->'buying_asset_type', 'buying_asset_code', details->'buying_asset_code', 'buying_asset_issuer', details->'buying_asset_issuer', 'bump_to', details->'bump_to', 'name', details->'name', 'value', details->'value' ) AS details FROM operations WHERE network = $1 AND (ledger, id) < ($2::bigint, $3::text) ORDER BY ledger DESC, id DESC LIMIT $4",
     "paramCount": 4
+  },
+  "getPriceHistoryFromDb_nativeXLM": {
+    "sql": "WITH buckets AS ( SELECT generate_series( date_trunc('second', $1::timestamptz), date_trunc('second', $2::timestamptz), ($3::INTEGER || ' seconds')::interval ) as bucket_time ), trades_in_range AS ( SELECT date_trunc('second', ledger_close_time + ($3::INTEGER || ' seconds')::interval * EXTRACT(EPOCH FROM ledger_close_time - $1::timestamptz) / $3) as bucket, FIRST_VALUE(CAST(price AS NUMERIC)) OVER (ORDER BY ledger_close_time) as open_price, MAX(CAST(price AS NUMERIC)) as high_price, MIN(CAST(price AS NUMERIC)) as low_price, LAST_VALUE(CAST(price AS NUMERIC)) OVER (ORDER BY ledger_close_time ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) as close_price, SUM(CAST(base_amount AS NUMERIC)) as total_volume FROM trades WHERE network = $4 AND base_asset_type = $5 AND COALESCE(base_asset_code, '') = COALESCE($6, '') AND COALESCE(base_asset_issuer, '') = COALESCE($7, '') AND counter_asset_type = $8 AND COALESCE(counter_asset_code, '') = COALESCE($9, '') AND COALESCE(counter_asset_issuer, '') = COALESCE($10, '') AND ledger_close_time >= $1 AND ledger_close_time < $2 GROUP BY bucket ) SELECT b.bucket_time as time, t.open_price as open, t.high_price as high, t.low_price as low, t.close_price as close, COALESCE(t.total_volume, 0) as volume FROM buckets b LEFT JOIN trades_in_range t ON b.bucket_time = t.bucket ORDER BY b.bucket_time ASC",
+    "paramCount": 10
+  },
+  "getPriceHistoryFromDb_twoIssuedTokens": {
+    "sql": "WITH buckets AS ( SELECT generate_series( date_trunc('second', $1::timestamptz), date_trunc('second', $2::timestamptz), ($3::INTEGER || ' seconds')::interval ) as bucket_time ), trades_in_range AS ( SELECT date_trunc('second', ledger_close_time + ($3::INTEGER || ' seconds')::interval * EXTRACT(EPOCH FROM ledger_close_time - $1::timestamptz) / $3) as bucket, FIRST_VALUE(CAST(price AS NUMERIC)) OVER (ORDER BY ledger_close_time) as open_price, MAX(CAST(price AS NUMERIC)) as high_price, MIN(CAST(price AS NUMERIC)) as low_price, LAST_VALUE(CAST(price AS NUMERIC)) OVER (ORDER BY ledger_close_time ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) as close_price, SUM(CAST(base_amount AS NUMERIC)) as total_volume FROM trades WHERE network = $4 AND base_asset_type = $5 AND COALESCE(base_asset_code, '') = COALESCE($6, '') AND COALESCE(base_asset_issuer, '') = COALESCE($7, '') AND counter_asset_type = $8 AND COALESCE(counter_asset_code, '') = COALESCE($9, '') AND COALESCE(counter_asset_issuer, '') = COALESCE($10, '') AND ledger_close_time >= $1 AND ledger_close_time < $2 GROUP BY bucket ) SELECT b.bucket_time as time, t.open_price as open, t.high_price as high, t.low_price as low, t.close_price as close, COALESCE(t.total_volume, 0) as volume FROM buckets b LEFT JOIN trades_in_range t ON b.bucket_time = t.bucket ORDER BY b.bucket_time ASC",
+    "paramCount": 10
   },
   "getTableCountEstimateOrExact_estimate": {
     "sql": "SELECT reltuples::bigint FROM pg_class WHERE relname = $1",
