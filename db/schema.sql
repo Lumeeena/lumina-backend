@@ -836,9 +836,9 @@ CREATE TABLE IF NOT EXISTS sponsorships (
     PRIMARY KEY (sponsored_type, sponsored_id, network)
 );
 
-CREATE INDEX IF NOT EXISTS idx_sponsorships_sponsor ON sponsorships (sponsor, network);
-
-CREATE INDEX IF NOT EXISTS idx_sponsorships_type ON sponsorships (sponsored_type, network);
+-- Read by sponsoredAccounts; see migrations/20261219120000_sponsorships_trades_index_review.sql.
+CREATE INDEX IF NOT EXISTS idx_sponsorships_network_sponsor
+    ON sponsorships (network, sponsor, sponsored_id);
 
 CREATE TABLE IF NOT EXISTS trades (
     id                  TEXT NOT NULL,
@@ -885,8 +885,13 @@ CREATE INDEX IF NOT EXISTS idx_trades_base_account
 CREATE INDEX IF NOT EXISTS idx_trades_counter_account
     ON trades (counter_account, network, ledger_close_time DESC);
 
-CREATE INDEX IF NOT EXISTS idx_trades_ledger_close_time
-    ON trades (ledger_close_time DESC);
+-- Time-ordered listing and the indexer's latest-trade lookup; see
+-- migrations/20261219120000_sponsorships_trades_index_review.sql.
+CREATE INDEX IF NOT EXISTS idx_trades_network_close_time
+    ON trades (network, ledger_close_time DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_trades_network_paging_token
+    ON trades (network, paging_token);
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_transactions_network_successful_page
     ON transactions (network, successful, ledger DESC, hash DESC);
@@ -912,9 +917,6 @@ CREATE TABLE IF NOT EXISTS account_signers (
 
 CREATE INDEX IF NOT EXISTS idx_account_signers_lookup
   ON account_signers (network, account_address);
-
-CREATE INDEX IF NOT EXISTS idx_sponsorships_by_sponsored
-  ON sponsorships (network, sponsored_id);
 
 CREATE TABLE IF NOT EXISTS contract_deployments (
   network text NOT NULL,
