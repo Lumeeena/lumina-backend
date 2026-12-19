@@ -22,6 +22,11 @@ import {
   getContractStorageEntries,
   getActivityRollups,
   getRollupConsistency,
+  getTransactionsByLedger,
+  getLedgersBySequences,
+  getTradesByLedger,
+  getContractEventsByLedger,
+  getOrderBookFromDb,
 } from './db';
 import { getOperationsByAsset, searchTransactions } from './search';
 import { getTopAccountsByActivity } from './topAccounts';
@@ -613,4 +618,117 @@ test('SQL snapshot: getTableCountEstimateOrExact filtered whereClause', async ()
   assert.doesNotMatch(q.sql, /mainnet|true/);
   assert.match(q.sql, /\bnetwork\s*=\s*\$\d+/);
   verifySqlSnapshot('getTableCountEstimateOrExact_filtered', q.sql, q.params);
+});
+
+// ─── Ledger Lookup SQL Snapshots (#625) ──────────────────────────────────────
+
+test('SQL snapshot: getLedgersBySequences default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getLedgersBySequences(pool, 'mainnet', [500000, 500001]);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [[500000, 500001], 'mainnet']);
+  assert.doesNotMatch(q.sql, /mainnet|500000|500001/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$2/);
+  verifySqlSnapshot('getLedgersBySequences_default', q.sql, q.params);
+});
+
+// ─── Ledger Subscription SQL Snapshots (#627, #628) ──────────────────────────
+
+test('SQL snapshot: getTradesByLedger default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTradesByLedger(pool, 'mainnet', 500000);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000]);
+  assert.doesNotMatch(q.sql, /mainnet|500000/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  verifySqlSnapshot('getTradesByLedger_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getTradesByLedger base asset filter', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTradesByLedger(pool, 'mainnet', 500000, { baseAssetCode: 'USDC' });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000, 'USDC']);
+  assert.doesNotMatch(q.sql, /mainnet|500000|USDC/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /t\.base_asset_code = \$3/);
+  verifySqlSnapshot('getTradesByLedger_baseAssetCode', q.sql, q.params);
+});
+
+test('SQL snapshot: getTradesByLedger counter asset filter', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTradesByLedger(pool, 'mainnet', 500000, { counterAssetCode: 'XLM' });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000, 'XLM']);
+  assert.doesNotMatch(q.sql, /mainnet|500000|XLM/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /t\.counter_asset_code = \$3/);
+  verifySqlSnapshot('getTradesByLedger_counterAssetCode', q.sql, q.params);
+});
+
+test('SQL snapshot: getTradesByLedger account filter', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const account = 'GBRPYHIL2CI537KXVHBV4Z6G7MXNGSQXN4F2XGJFFHJ3KJV3J4WKZQLQ';
+  await getTradesByLedger(pool, 'mainnet', 500000, { account });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000, account]);
+  assert.doesNotMatch(q.sql, /mainnet|500000|GBRPYHIL/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /\(t\.base_account = \$3 OR t\.counter_account = \$3\)/);
+  verifySqlSnapshot('getTradesByLedger_account', q.sql, q.params);
+});
+
+test('SQL snapshot: getContractEventsByLedger default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getContractEventsByLedger(pool, 'mainnet', 500000);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000]);
+  assert.doesNotMatch(q.sql, /mainnet|500000/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  verifySqlSnapshot('getContractEventsByLedger_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getContractEventsByLedger contract filter', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const contractId = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
+  await getContractEventsByLedger(pool, 'mainnet', 500000, { contractId });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000, contractId]);
+  assert.doesNotMatch(q.sql, /mainnet|500000|CDLZFC3/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /contract_id = \$3/);
+  verifySqlSnapshot('getContractEventsByLedger_contractId', q.sql, q.params);
+});
+
+test('SQL snapshot: getContractEventsByLedger type filter', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getContractEventsByLedger(pool, 'mainnet', 500000, { type: 'transfer' });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 500000, 'transfer']);
+  assert.doesNotMatch(q.sql, /mainnet|500000|transfer/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /\btype = \$3/);
+  verifySqlSnapshot('getContractEventsByLedger_type', q.sql, q.params);
+});
+
+// ─── Order Book SQL Snapshots (#629) ─────────────────────────────────────────
+
+test('SQL snapshot: getOrderBookFromDb default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const issuer = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  await getOrderBookFromDb(pool, 'mainnet', 'XLM', `USDC:${issuer}`, 20);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [
+    'mainnet',
+    'native',
+    null,
+    null,
+    'credit_alphanum12',
+    'USDC',
+    issuer,
+    20,
+  ]);
+  assert.doesNotMatch(q.sql, /mainnet|XLM|USDC|GA5ZSEJY/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  verifySqlSnapshot('getOrderBookFromDb_default', q.sql, q.params);
 });
