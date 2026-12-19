@@ -22,6 +22,11 @@ import {
   getContractStorageEntries,
   getActivityRollups,
   getRollupConsistency,
+  getTransactionsByLedger,
+  getLatestLedgerFromDb,
+  getPriceHistoryFromDb,
+  getLiquidityPoolsFromDb,
+  getLiquidityPoolFromDb,
 } from './db';
 import { getOperationsByAsset, searchTransactions } from './search';
 import { getTopAccountsByActivity } from './topAccounts';
@@ -613,4 +618,87 @@ test('SQL snapshot: getTableCountEstimateOrExact filtered whereClause', async ()
   assert.doesNotMatch(q.sql, /mainnet|true/);
   assert.match(q.sql, /\bnetwork\s*=\s*\$\d+/);
   verifySqlSnapshot('getTableCountEstimateOrExact_filtered', q.sql, q.params);
+});
+
+// ─── Latest Ledger SQL Snapshots (#626) ──────────────────────────────────────
+
+test('SQL snapshot: getLatestLedgerFromDb default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getLatestLedgerFromDb(pool, 'mainnet');
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet']);
+  assert.doesNotMatch(q.sql, /mainnet/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /ORDER BY sequence DESC LIMIT 1/);
+  verifySqlSnapshot('getLatestLedgerFromDb_default', q.sql, q.params);
+});
+
+// ─── Price History SQL Snapshots (#630) ──────────────────────────────────────
+
+test('SQL snapshot: getPriceHistoryFromDb native XLM vs issued token', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getPriceHistoryFromDb(
+    pool,
+    'mainnet',
+    'XLM',
+    'USDC:GBRPYHIL2CI537KXVHBV4Z6G7MXNGSQXN4F2XGJFFHJ3KJV3J4WKZQLQ',
+    new Date('2026-01-01T00:00:00Z'),
+    new Date('2026-01-02T00:00:00Z'),
+    3600
+  );
+  const q = getLastQuery();
+  assert.match(q.sql, /\bnetwork\s*=\s*\$4/);
+  assert.match(q.sql, /base_asset_type = \$5/);
+  assert.match(q.sql, /counter_asset_type = \$8/);
+  assert.doesNotMatch(q.sql, /mainnet|GBRPYHIL/);
+  verifySqlSnapshot('getPriceHistoryFromDb_nativeXLM', q.sql, q.params);
+});
+
+test('SQL snapshot: getPriceHistoryFromDb two issued tokens', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getPriceHistoryFromDb(
+    pool,
+    'testnet',
+    'USDC:GBRPYHIL2CI537KXVHBV4Z6G7MXNGSQXN4F2XGJFFHJ3KJV3J4WKZQLQ',
+    'EURC:GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7',
+    new Date('2026-01-01T00:00:00Z'),
+    new Date('2026-01-02T00:00:00Z'),
+    86400
+  );
+  const q = getLastQuery();
+  verifySqlSnapshot('getPriceHistoryFromDb_twoIssuedTokens', q.sql, q.params);
+});
+
+// ─── Liquidity Pools SQL Snapshots (#631, #632) ──────────────────────────────
+
+test('SQL snapshot: getLiquidityPoolsFromDb default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getLiquidityPoolsFromDb(pool, 'mainnet', 20, null);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 20]);
+  assert.doesNotMatch(q.sql, /mainnet/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /ORDER BY reserve_a DESC, reserve_b DESC, pool_id/);
+  assert.match(q.sql, /LIMIT \$2/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getLiquidityPoolsFromDb_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getLiquidityPoolsFromDb with cursor', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const cursor = encodeCursor('liquidityPools', ['123.45', 'pool-123']);
+  await getLiquidityPoolsFromDb(pool, 'mainnet', 20, cursor);
+  const q = getLastQuery();
+  verifySqlSnapshot('getLiquidityPoolsFromDb_cursor', q.sql, q.params);
+});
+
+test('SQL snapshot: getLiquidityPoolFromDb default query', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getLiquidityPoolFromDb(pool, 'mainnet', 'pool-123');
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 'pool-123']);
+  assert.doesNotMatch(q.sql, /mainnet|pool-123/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1 AND pool_id = \$2/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getLiquidityPoolFromDb_default', q.sql, q.params);
 });
