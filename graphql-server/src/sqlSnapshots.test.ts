@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import type { Pool } from 'pg';
 import {
   getAccountAsOfLedgerFromDb,
+  getAccountLiquidityPoolsFromDb,
+  getSponsoredAccountsPage,
   getAccountOperationsInLedger,
   getAccountLifecycle,
   getTableCountEstimateOrExact,
@@ -613,4 +615,61 @@ test('SQL snapshot: getTableCountEstimateOrExact filtered whereClause', async ()
   assert.doesNotMatch(q.sql, /mainnet|true/);
   assert.match(q.sql, /\bnetwork\s*=\s*\$\d+/);
   verifySqlSnapshot('getTableCountEstimateOrExact_filtered', q.sql, q.params);
+});
+
+// ─── Account Liquidity Pools SQL Snapshots (#633) ────────────────────────────
+
+test('SQL snapshot: getAccountLiquidityPoolsFromDb default', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const account = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+  await getAccountLiquidityPoolsFromDb(pool, 'mainnet', account, 20, null);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', account, 20]);
+  assert.doesNotMatch(q.sql, /mainnet|GBRPYHIL/);
+  assert.match(q.sql, /\blp\.network\s*=\s*\$1/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getAccountLiquidityPoolsFromDb_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getAccountLiquidityPoolsFromDb forward cursor', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const account = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+  const cursor = encodeCursor('liquidityPools', ['1000.0000000', 'pool-abc']);
+  await getAccountLiquidityPoolsFromDb(pool, 'mainnet', account, 20, cursor);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', account, '1000.0000000', 'pool-abc', 20]);
+  assert.doesNotMatch(q.sql, /mainnet|GBRPYHIL|pool-abc|1000\.0000000/);
+  assert.match(q.sql, /\blp\.network\s*=\s*\$1/);
+  assert.match(q.sql, /\(total_shares,\s*pool_id\)\s*<\s*\(\$3::numeric,\s*\$4::text\)/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getAccountLiquidityPoolsFromDb_forward', q.sql, q.params);
+});
+
+// ─── Sponsored Accounts Page SQL Snapshots (#636) ────────────────────────────
+
+test('SQL snapshot: getSponsoredAccountsPage default', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const sponsor = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+  await getSponsoredAccountsPage(pool, 'mainnet', sponsor, 20);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [sponsor, 'mainnet', 20]);
+  assert.doesNotMatch(q.sql, /mainnet|GBRPYHIL/);
+  assert.match(q.sql, /\bs\.network\s*=\s*\$2/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getSponsoredAccountsPage_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getSponsoredAccountsPage forward cursor', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const sponsor = 'GBRPYHIL2CI3FNQ4BXLFMNDLFJUNPU2HY3ZMFSHONUCEOASW7QC7OX2H';
+  const afterAddr = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+  const cursor = encodeCursor('sponsoredAccountsPage', [afterAddr]);
+  await getSponsoredAccountsPage(pool, 'mainnet', sponsor, 20, cursor);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [sponsor, 'mainnet', afterAddr, 20]);
+  assert.doesNotMatch(q.sql, /mainnet|GBRPYHIL|GA5ZSEJY/);
+  assert.match(q.sql, /\bs\.network\s*=\s*\$2/);
+  assert.match(q.sql, /\(a\.address\)\s*>\s*\(\$3::text\)/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getSponsoredAccountsPage_forward', q.sql, q.params);
 });
