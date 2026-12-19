@@ -69,6 +69,15 @@ Representative test cases covered:
   - Hash and network values bound as parameters (never interpolated)
   - Network included in the query predicate; no `OFFSET` pagination
 
+- **`getAccountSigners`**:
+  - Default query; parameter order `network, address` asserted, network bound as `$1`
+- **`getSponsoredAccounts`**:
+  - Default query; parameter order `sponsor, network, limit` asserted, `s.network = $2`
+- **`getContractsPage`**:
+  - Default query and keyset cursor (`(deployed_ledger, contract_id) < (...)`); parameter order asserted
+- **`getSharedWasmContracts`**:
+  - Default query; parameter order `network, wasmHash, excludeContractId, limit` asserted
+
 ---
 
 ## 3. How to Run the Tests
