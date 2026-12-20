@@ -31,6 +31,18 @@
     "sql": "SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at FROM contract_deployments WHERE network = $1 AND contract_id = $2",
     "paramCount": 2
   },
+  "getContractEventsByLedger_contractId": {
+    "sql": "SELECT id, network, type, contract_id, ledger, created_at, paging_token, topics, value, transaction_hash FROM contract_events WHERE network = $1 AND ledger = $2 AND contract_id = $3 ORDER BY id ASC",
+    "paramCount": 3
+  },
+  "getContractEventsByLedger_default": {
+    "sql": "SELECT id, network, type, contract_id, ledger, created_at, paging_token, topics, value, transaction_hash FROM contract_events WHERE network = $1 AND ledger = $2 ORDER BY id ASC",
+    "paramCount": 2
+  },
+  "getContractEventsByLedger_type": {
+    "sql": "SELECT id, network, type, contract_id, ledger, created_at, paging_token, topics, value, transaction_hash FROM contract_events WHERE network = $1 AND ledger = $2 AND type = $3 ORDER BY id ASC",
+    "paramCount": 3
+  },
   "getContractStorageEntries_default": {
     "sql": "SELECT contract_id, network, key, durability, state, value, value_xdr, live_until_ledger, last_modified_ledger FROM contract_storage_entries WHERE contract_id = $1 AND network = $2 ORDER BY last_modified_ledger DESC, key DESC LIMIT $3",
     "paramCount": 3
@@ -38,6 +50,14 @@
   "getContractStorageEntries_filtered_forward": {
     "sql": "SELECT contract_id, network, key, durability, state, value, value_xdr, live_until_ledger, last_modified_ledger FROM contract_storage_entries WHERE contract_id = $1 AND network = $2 AND durability = $3 AND key LIKE $4 ESCAPE '\\' AND (last_modified_ledger, key) < (SELECT last_modified_ledger, key FROM contract_storage_entries WHERE key = $5 AND contract_id = $1 AND network = $2) ORDER BY last_modified_ledger DESC, key DESC LIMIT $6",
     "paramCount": 6
+  },
+  "getContractsPage_cursor": {
+    "sql": "SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at FROM contract_deployments WHERE network = $1 AND (deployed_ledger, contract_id) < ($2::bigint, $3::text) ORDER BY deployed_ledger DESC, contract_id DESC LIMIT $4",
+    "paramCount": 4
+  },
+  "getContractsPage_default": {
+    "sql": "SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at FROM contract_deployments WHERE network = $1 ORDER BY deployed_ledger DESC, contract_id DESC LIMIT $2",
+    "paramCount": 2
   },
   "getContracts_default": {
     "sql": "SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at FROM contract_deployments WHERE network = $1 ORDER BY deployed_ledger DESC LIMIT $2",
@@ -61,6 +81,10 @@
   },
   "getLedgerBySequence": {
     "sql": "SELECT sequence, network, closed_at, transaction_count, operation_count, base_fee, base_reserve FROM ledgers WHERE sequence = $1 AND network = $2",
+    "paramCount": 2
+  },
+  "getLedgersBySequences_default": {
+    "sql": "SELECT sequence, network, closed_at, transaction_count, operation_count, base_fee, base_reserve FROM ledgers WHERE sequence = ANY($1::bigint[]) AND network = $2",
     "paramCount": 2
   },
   "getLedgers_backward": {
@@ -158,6 +182,22 @@
   "getTopAccountsByActivity_windowed": {
     "sql": "WITH account_ops AS ( SELECT o.source_account AS account, COUNT(*) AS operation_count FROM operations o WHERE o.network = $1 AND o.created_at >= NOW() - ($2::bigint * INTERVAL '1 second') GROUP BY o.source_account ), trade_legs AS ( SELECT t.base_account AS account, t.base_amount AS volume FROM trades t WHERE t.network = $1 AND t.ledger_close_time >= NOW() - ($2::bigint * INTERVAL '1 second') UNION ALL SELECT t.counter_account AS account, t.counter_amount AS volume FROM trades t WHERE t.network = $1 AND t.counter_account IS NOT NULL AND t.ledger_close_time >= NOW() - ($2::bigint * INTERVAL '1 second') ), account_trades AS ( SELECT tl.account, COUNT(*) AS trade_count, COALESCE(SUM(tl.volume), 0) AS total_volume FROM trade_legs tl GROUP BY tl.account ), combined AS ( SELECT COALESCE(ops.account, tr.account) AS account, COALESCE(ops.operation_count, 0) AS operation_count, COALESCE(tr.trade_count, 0) AS trade_count, COALESCE(tr.total_volume, 0) AS total_volume FROM account_ops ops FULL OUTER JOIN account_trades tr ON ops.account = tr.account ) SELECT account, operation_count, trade_count, total_volume::text AS total_volume, (operation_count + trade_count * 2)::float AS score FROM combined WHERE account IS NOT NULL ORDER BY score DESC, total_volume DESC, account ASC LIMIT $3",
     "paramCount": 3
+  },
+  "getTradesByLedger_account": {
+    "sql": "SELECT t.id, t.paging_token, t.ledger_close_time, t.trade_type, t.base_account, t.base_amount, t.base_asset_type, t.base_asset_code, t.base_asset_issuer, t.base_offer_id, t.counter_account, t.counter_amount, t.counter_asset_type, t.counter_asset_code, t.counter_asset_issuer, t.counter_offer_id, t.base_is_seller, t.price_n, t.price_d, t.price, t.network FROM trades t WHERE t.network = $1 AND t.ledger_close_time = (SELECT closed_at FROM ledgers WHERE sequence = $2 AND network = $1) AND (t.base_account = $3 OR t.counter_account = $3) ORDER BY t.paging_token ASC",
+    "paramCount": 3
+  },
+  "getTradesByLedger_baseAssetCode": {
+    "sql": "SELECT t.id, t.paging_token, t.ledger_close_time, t.trade_type, t.base_account, t.base_amount, t.base_asset_type, t.base_asset_code, t.base_asset_issuer, t.base_offer_id, t.counter_account, t.counter_amount, t.counter_asset_type, t.counter_asset_code, t.counter_asset_issuer, t.counter_offer_id, t.base_is_seller, t.price_n, t.price_d, t.price, t.network FROM trades t WHERE t.network = $1 AND t.ledger_close_time = (SELECT closed_at FROM ledgers WHERE sequence = $2 AND network = $1) AND t.base_asset_code = $3 ORDER BY t.paging_token ASC",
+    "paramCount": 3
+  },
+  "getTradesByLedger_counterAssetCode": {
+    "sql": "SELECT t.id, t.paging_token, t.ledger_close_time, t.trade_type, t.base_account, t.base_amount, t.base_asset_type, t.base_asset_code, t.base_asset_issuer, t.base_offer_id, t.counter_account, t.counter_amount, t.counter_asset_type, t.counter_asset_code, t.counter_asset_issuer, t.counter_offer_id, t.base_is_seller, t.price_n, t.price_d, t.price, t.network FROM trades t WHERE t.network = $1 AND t.ledger_close_time = (SELECT closed_at FROM ledgers WHERE sequence = $2 AND network = $1) AND t.counter_asset_code = $3 ORDER BY t.paging_token ASC",
+    "paramCount": 3
+  },
+  "getTradesByLedger_default": {
+    "sql": "SELECT t.id, t.paging_token, t.ledger_close_time, t.trade_type, t.base_account, t.base_amount, t.base_asset_type, t.base_asset_code, t.base_asset_issuer, t.base_offer_id, t.counter_account, t.counter_amount, t.counter_asset_type, t.counter_asset_code, t.counter_asset_issuer, t.counter_offer_id, t.base_is_seller, t.price_n, t.price_d, t.price, t.network FROM trades t WHERE t.network = $1 AND t.ledger_close_time = (SELECT closed_at FROM ledgers WHERE sequence = $2 AND network = $1) ORDER BY t.paging_token ASC",
+    "paramCount": 2
   },
   "getTradesFromDb_default": {
     "sql": "SELECT id, paging_token, ledger_close_time, trade_type, base_account, base_amount, base_asset_type, base_asset_code, base_asset_issuer, base_offer_id, counter_account, counter_amount, counter_asset_type, counter_asset_code, counter_asset_issuer, counter_offer_id, base_is_seller, price_n, price_d, price, network FROM trades WHERE network = $1 ORDER BY ledger_close_time DESC, id DESC LIMIT $2",

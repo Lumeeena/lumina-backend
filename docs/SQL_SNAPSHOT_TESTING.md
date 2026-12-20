@@ -56,6 +56,12 @@ Representative test cases covered:
 - **`getOperationsByAsset`**:
   - Native asset (`XLM`) filtering
   - Issued credit token (`USDC:ISSUER`) filtering and forward pagination
+- **`getAccountLiquidityPoolsFromDb`**:
+  - Default query and forward keyset cursor (`(total_shares, pool_id) < ($3::numeric, $4::text)`)
+  - Network filter (`lp.network = $1`) verified; no `OFFSET`
+- **`getSponsoredAccountsPage`**:
+  - Default query and forward keyset cursor (`(a.address) > ($3::text)`)
+  - Network filter (`s.network = $2`) verified; no `OFFSET`
 - **`searchTransactions`**:
   - Trigram ranking and similarity query
   - Backward pagination with inverted rank/ledger ordering
@@ -68,6 +74,15 @@ Representative test cases covered:
   - Generated SQL asserted for a representative transaction hash
   - Hash and network values bound as parameters (never interpolated)
   - Network included in the query predicate; no `OFFSET` pagination
+
+- **`getAccountSigners`**:
+  - Default query; parameter order `network, address` asserted, network bound as `$1`
+- **`getSponsoredAccounts`**:
+  - Default query; parameter order `sponsor, network, limit` asserted, `s.network = $2`
+- **`getContractsPage`**:
+  - Default query and keyset cursor (`(deployed_ledger, contract_id) < (...)`); parameter order asserted
+- **`getSharedWasmContracts`**:
+  - Default query; parameter order `network, wasmHash, excludeContractId, limit` asserted
 
 ---
 

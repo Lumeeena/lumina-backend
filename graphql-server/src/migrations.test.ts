@@ -126,6 +126,16 @@ test('concurrent migrations are sent one statement at a time', () => {
     'INSERT INTO schema_migrations',
   ]);
 
+  // The sponsorships/trades review builds its three replacements before the
+  // first drop as well.
+  const sponsorshipsTrades = loadMigrations(MIGRATIONS_DIR).find(m => m.version === '20261219120000_sponsorships_trades_index_review');
+  assert.ok(sponsorshipsTrades);
+  assert.deepEqual(splitStatements(sponsorshipsTrades.sql).map((s: string) => s.split(/\s+/).slice(0, 3).join(' ')), [
+    ...Array(3).fill('CREATE INDEX CONCURRENTLY'),
+    ...Array(4).fill('DROP INDEX CONCURRENTLY'),
+    'INSERT INTO schema_migrations',
+  ]);
+
   const ledgerAudit = loadMigrations(MIGRATIONS_DIR).find(m => m.version === '021_ledger_audit_window_index');
   assert.ok(ledgerAudit);
   assert.deepEqual(splitStatements(ledgerAudit.sql).map((s: string) => s.split(/\s+/).slice(0, 3).join(' ')), [
