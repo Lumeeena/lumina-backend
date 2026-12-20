@@ -56,6 +56,12 @@ Representative test cases covered:
 - **`getOperationsByAsset`**:
   - Native asset (`XLM`) filtering
   - Issued credit token (`USDC:ISSUER`) filtering and forward pagination
+- **`getAccountLiquidityPoolsFromDb`**:
+  - Default query and forward keyset cursor (`(total_shares, pool_id) < ($3::numeric, $4::text)`)
+  - Network filter (`lp.network = $1`) verified; no `OFFSET`
+- **`getSponsoredAccountsPage`**:
+  - Default query and forward keyset cursor (`(a.address) > ($3::text)`)
+  - Network filter (`s.network = $2`) verified; no `OFFSET`
 - **`searchTransactions`**:
   - Trigram ranking and similarity query
   - Backward pagination with inverted rank/ledger ordering

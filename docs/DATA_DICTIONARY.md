@@ -53,6 +53,8 @@ This document is the authoritative data dictionary for the Lumina PostgreSQL dat
 25. [account_state_history](#25-account_state_history)
 26. [effects](#26-effects)
 27. [trades](#27-trades)
+28. [account_signers](#28-account_signers)
+29. [activity_rollups](#29-activity_rollups)
 
 ---
 
@@ -522,3 +524,41 @@ Executed DEX trades from Horizon's `/trades` endpoint (#200). Recorded from trad
 | `price` | `NUMERIC(20, 7)` | Yes | None | Counter units per base unit | Horizon (`price`) | Decimal price of the trade. |
 | `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
 | `indexed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Wall-clock time the row was written. |
+
+---
+
+### 28. `account_signers`
+Current signers of each account: one row per signer key, with its type and weight. Created by migration 017 (#226). Read by the `accountSigners` query and the `Account.signers` field through `getAccountSigners` in `graphql-server/src/db.ts`, which returns an account's signers heaviest first (`ORDER BY weight DESC, key ASC`).
+
+**Writers:** none in the indexer yet. Nothing in `indexer/src` inserts into or deletes from this table, so outside tests (`graphql-server/src/networkIsolation.integration.test.ts`) it stays empty and the query returns `[]`. Signer *changes* are recorded separately in `account_signer_changes` (#23).
+
+**Keys:** primary key `(network, account_address, key)`: a key signs an account at most once per network. `idx_account_signers_lookup (network, account_address)` serves the same lookup as the primary key's prefix.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `account_address` | `TEXT` | No (PK) | None | Stellar address (`G...`) | Horizon (`account_id`) | Account the signer belongs to. |
+| `key` | `TEXT` | No (PK) | None | Signer key (`G...`, `T...`, `X...`, `P...`) | Horizon (`signers[].key`) | The signer's public key, pre-auth transaction hash, hash(x) or signed payload. |
+| `type` | `TEXT` | No | None | String enum | Horizon (`signers[].type`) | e.g. `ed25519_public_key`, `preauth_tx`, `sha256_hash`. |
+| `weight` | `INTEGER` | No | None | Integer `0`–`255` | Horizon (`signers[].weight`) | Signing weight counted against the account's thresholds. |
+| `last_modified_ledger` | `INTEGER` | No | None | Ledger sequence | Horizon (`last_modified_ledger`) | Ledger in which the signer was last changed. |
+
+---
+
+### 29. `activity_rollups`
+Per-network transaction, operation and payment-volume totals per UTC hour and per UTC day (#228, #229). Created by migration 017. Read by `networkStats`, the `activityRollups` query (`getActivityRollups`) and `getRollupConsistency` in `graphql-server/src/db.ts`.
+
+**Writers:** `indexer/src/activityRollups.ts` (#380). Inside `indexLedger`'s transaction it recomputes the hour and day buckets the ledger falls in from `transactions` and `operations` and upserts them with `ON CONFLICT (network, granularity, bucket_start) DO UPDATE`, so reindexing a ledger gives the same bucket and a rolled-back ledger never reaches a rollup. The indexer admin command `backfill-rollups` (`indexer/src/admin.ts`) recomputes past buckets the same way.
+
+**Keys:** primary key `(network, granularity, bucket_start)`. `idx_activity_rollups_range` indexes the same three columns.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `network` | `TEXT` | No (PK) | None | Text name | Internal | Network identifier. |
+| `granularity` | `TEXT` | No (PK) | None | `'hour'` or `'day'` (CHECK) | Internal | Bucket width. |
+| `bucket_start` | `TIMESTAMPTZ` | No (PK) | None | ISO 8601 UTC, truncated to the hour or day | Derived from `transactions.created_at` | Inclusive start of the bucket; the bucket ends one hour or one day later (exclusive). |
+| `transaction_count` | `INTEGER` | No | `0` | Integer count | Derived (`COUNT(*)` of `transactions`) | Transactions in the bucket. |
+| `operation_count` | `INTEGER` | No | `0` | Integer count | Derived (`COUNT(*)` of `operations`) | Operations in the bucket. |
+| `active_accounts` | `INTEGER` | No | `0` | Integer count | Derived (`COUNT(DISTINCT transactions.source_account)`) | Distinct transaction source accounts in the bucket; exact, not a sum of per-ledger counts. |
+| `total_volume` | `NUMERIC` | No | `0` | Asset units, all assets summed | Derived (`operations.details->>'amount'`) | Sum of `amount` over `payment`, `path_payment_strict_receive` and `path_payment_strict_send` operations. Assets are not converted, so this is a raw activity measure, not a value. |
+| `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Wall-clock time the bucket was last recomputed. |

@@ -119,6 +119,7 @@ const CONCURRENT_MIGRATIONS = new Set([
   '019_operations_index_review',
   '020_claimable_balances_listing',
   '021_ledger_audit_window_index',
+  '20261219120000_sponsorships_trades_index_review',
 ]);
 
 async function recordMigration(client: PoolClient, version: string): Promise<void> {

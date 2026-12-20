@@ -77,6 +77,7 @@ The following migrations are strictly **irreversible** in place and will be reje
 | `023_remove_placeholder_contract_interfaces` | — | Irreversible; removes fabricated placeholder interfaces. |
 | `024_operation_effect_idempotency` | `024_operation_effect_idempotency.down.sql` | Drops replay markers; a later ledger replay can reapply additive effects. |
 | `025_sponsorship_metadata_and_trustline_cleanup` | `025_sponsorship_metadata_and_trustline_cleanup.down.sql` | Recreates the removed trustline history table empty, restores the old sponsorship key, and removes issuer metadata refresh timestamps and error state. |
+| `20261219120000_sponsorships_trades_index_review` | `20261219120000_sponsorships_trades_index_review.down.sql` | Restores `idx_sponsorships_sponsor`, `idx_sponsorships_type`, `idx_sponsorships_by_sponsored` and `idx_trades_ledger_close_time`, and drops the three indexes the review added. No rows change. |
 
 ---
 
