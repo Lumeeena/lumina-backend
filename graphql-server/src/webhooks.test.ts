@@ -90,14 +90,17 @@ test('registerWebhook persists to DB, scopes by api_key_id, and survives restart
         stored.push(row);
         return { rows: [row], rowCount: 1 };
       }
-      if (sql.includes('FROM webhook_registrations')) {
-        return { rows: stored.filter((r) => r['api_key_id'] === params[0]), rowCount: 1 };
-      }
+      // DELETE must be matched before the SELECT branch: its SQL also contains
+      // "FROM webhook_registrations", and the SELECT branch always reports a row.
       if (sql.includes('DELETE FROM webhook_registrations')) {
         const before = stored.length;
         const idx = stored.findIndex((r) => r['id'] === params[0] && r['api_key_id'] === params[1]);
         if (idx >= 0) stored.splice(idx, 1);
         return { rows: [], rowCount: before - stored.length };
+      }
+      if (sql.includes('FROM webhook_registrations')) {
+        const rows = stored.filter((r) => r['api_key_id'] === params[0]);
+        return { rows, rowCount: rows.length };
       }
       return { rows: [], rowCount: 0 };
     },
