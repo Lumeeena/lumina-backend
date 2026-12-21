@@ -25,6 +25,8 @@ import {
   getActivityRollups,
   getRollupConsistency,
   getTransactionsByLedger,
+  getTransactionsByHashes,
+  TRANSACTIONS_BY_HASHES_SQL,
   getLatestLedgerFromDb,
   getPriceHistoryFromDb,
   getLiquidityPoolsFromDb,
@@ -186,6 +188,68 @@ test('SQL snapshot: getAccountTransactions representative arguments', async () =
   assert.match(q.sql, /\bLIMIT \$3\b/);
 
   verifySqlSnapshot('getAccountTransactions_representative', q.sql, q.params);
+});
+
+// ─── Transactions By Hashes SQL Snapshots ───────────────────────────────────
+// getTransactionsByHashes backs the transaction DataLoader. It takes no optional
+// filters: the network and the batch of hashes are its only inputs, so the
+// snapshots cover a multi-hash batch, a single-hash batch on another network,
+// and the empty batch, which must not reach the database at all.
+
+const TX_HASH_A = '3389e9f0f1a65f19736cacf544c2e825313e8447f569233bb8db39aa607c8889';
+const TX_HASH_B = 'b9d0b2292c4e09e8eb22d036171491e87b8d2086bf8b265874c8d182cb9c9020';
+
+test('SQL snapshot: getTransactionsByHashes default query', async () => {
+  const { pool, getQueries } = fakePool();
+  const hashes = [TX_HASH_A, TX_HASH_B];
+  await getTransactionsByHashes(pool, 'mainnet', hashes);
+  const queries = getQueries();
+  // One round trip for the whole batch.
+  assert.strictEqual(queries.length, 1);
+  const q = queries[0]!;
+  verifySqlSnapshot('getTransactionsByHashes_default', q.sql, q.params);
+
+  // The snapshot records the parameter count; pin the order too, so swapping
+  // the hashes and network parameters fails even though the count is unchanged.
+  assert.deepStrictEqual(q.params, [hashes, 'mainnet']);
+  assert.strictEqual(q.sql, TRANSACTIONS_BY_HASHES_SQL.replace(/\s+/g, ' ').trim());
+  // The network is a bound parameter that scopes every lookup, so a hash
+  // indexed on another network never matches.
+  assert.ok(q.params.includes('mainnet'), 'network must be passed as a parameter');
+  assert.match(q.sql, /WHERE hash = ANY\(\$1::text\[\]\) AND network = \$2$/);
+  assert.ok(!q.sql.includes('mainnet'), 'network must be a bound parameter');
+  for (const hash of hashes) {
+    assert.ok(!q.sql.includes(hash), 'hashes must be a bound parameter');
+  }
+  // A batch lookup by key: no pagination at all.
+  assert.doesNotMatch(q.sql, /\b(OFFSET|LIMIT)\b/i);
+});
+
+test('SQL snapshot: getTransactionsByHashes single hash on testnet', async () => {
+  const { pool, getQueries } = fakePool();
+  await getTransactionsByHashes(pool, 'testnet', [TX_HASH_A]);
+  const queries = getQueries();
+  assert.strictEqual(queries.length, 1);
+  const q = queries[0]!;
+  verifySqlSnapshot('getTransactionsByHashes_single_testnet', q.sql, q.params);
+
+  // Same statement whatever the batch size or network: only the parameters change.
+  assert.deepStrictEqual(q.params, [[TX_HASH_A], 'testnet']);
+  assert.strictEqual(q.sql, TRANSACTIONS_BY_HASHES_SQL.replace(/\s+/g, ' ').trim());
+  assert.ok(!q.sql.includes('testnet'), 'network must be a bound parameter');
+});
+
+test('getTransactionsByHashes with no hashes issues no query', async () => {
+  let queries = 0;
+  const pool = {
+    query: async () => {
+      queries += 1;
+      return { rows: [] };
+    },
+  } as unknown as Pool;
+  const result = await getTransactionsByHashes(pool, 'mainnet', []);
+  assert.strictEqual(queries, 0);
+  assert.strictEqual(result.size, 0);
 });
 
 // ─── Operations SQL Snapshots ────────────────────────────────────────────────

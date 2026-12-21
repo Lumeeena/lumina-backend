@@ -211,6 +211,14 @@
     "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE hash = $1 AND network = $2",
     "paramCount": 2
   },
+  "getTransactionsByHashes_default": {
+    "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE hash = ANY($1::text[]) AND network = $2",
+    "paramCount": 2
+  },
+  "getTransactionsByHashes_single_testnet": {
+    "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE hash = ANY($1::text[]) AND network = $2",
+    "paramCount": 2
+  },
   "getTransactionsByLedger_default": {
     "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE ledger = $1 AND network = $2 ORDER BY hash ASC",
     "paramCount": 2
