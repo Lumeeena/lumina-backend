@@ -20,6 +20,9 @@ Each release carries its GraphQL schema (`schema.graphql`, plus an
 introspection JSON) as release assets, for generating a client pinned to a
 version; see [API Versioning](docs/API_GUIDE.md#api-versioning).
 
+Every document in `docs/` is listed, grouped for operators, API consumers and
+contributors, in the [documentation index](docs/README.md).
+
 Contributors: the reasoning behind the design — why subscriptions run over
 Postgres `LISTEN`/`NOTIFY` rather than a broker, why decoded contract events
 live in one shared JSONB table rather than a table per contract, why memo search
