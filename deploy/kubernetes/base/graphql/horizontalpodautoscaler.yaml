@@ -1,0 +1,62 @@
+# Scales the GraphQL Deployment between 2 and 10 replicas on CPU. See
+# docs/KUBERNETES.md#autoscaling-the-graphql-server.
+#
+# The base scales on CPU only, because CPU utilisation comes from the
+# metrics-server every cluster has. Scaling on request rate needs a custom
+# metrics adapter; components/graphql-request-rate-autoscaling adds that metric
+# for clusters that run one.
+#
+# Scale-up is quick and scale-down is slow and gradual on purpose: every
+# replica removed closes the WebSocket subscriptions it holds, and those
+# clients reconnect to the replicas that are left.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: lumina-graphql
+  labels:
+    app.kubernetes.io/name: lumina-graphql
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: lumina-graphql
+  # Two replicas is the floor the Deployment ran at before, and what the
+  # PodDisruptionBudget (maxUnavailable: 1) needs to keep one serving during a
+  # node drain.
+  minReplicas: 2
+  # Each replica holds a Postgres pool plus one LISTEN connection, so the
+  # ceiling is bounded by max_connections (see "Resources and scheduling").
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # Of the 250m request: scale out at ~175m average per replica.
+          averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      selectPolicy: Max
+      policies:
+        # Double, or add two pods, whichever is more, at most every 30 s.
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+        - type: Pods
+          value: 2
+          periodSeconds: 30
+    scaleDown:
+      # Act on the highest recommendation of the last 5 minutes, so a brief
+      # dip in load does not remove a replica that is needed again a minute
+      # later.
+      stabilizationWindowSeconds: 300
+      selectPolicy: Min
+      policies:
+        # One replica at a time, at most every 2 minutes, so the subscriptions
+        # of one replica have reconnected before the next one closes.
+        - type: Pods
+          value: 1
+          periodSeconds: 120
