@@ -1521,6 +1521,12 @@ A Stellar asset with holder count and volume statistics.
 type Asset {
   """Asset code, e.g. `USDC`; `XLM` for the native asset."""
   code: String!
+  """
+  Contract id of the asset's Stellar Asset Contract, when indexed (#592).
+  Null for the native asset and for rows whose SAC mapping has not been
+  backfilled yet.
+  """
+  contractId: String
   """Issuing account address; null for the native asset."""
   issuer: String!
   """Indexed accounts holding a non-zero balance of this asset."""

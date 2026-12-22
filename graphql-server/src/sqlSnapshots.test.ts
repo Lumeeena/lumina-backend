@@ -189,6 +189,18 @@ test('SQL snapshot: getAccountTransactions representative arguments', async () =
 
   verifySqlSnapshot('getAccountTransactions_representative', q.sql, q.params);
 });
+test('SQL snapshot: getAccountOperations representative arguments', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const address = 'GBRPYHIL2CI537KXVHBV4Z6G7MXNGSQXN4F2XGJFFHJ3KJV3J4WKZQLQ';
+  await getAccountOperations(pool, 'mainnet', address, 20);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [address, 'mainnet', 20]);
+  assert.match(q.sql, /WHERE source_account = \$1 AND network = \$2/);
+  // Same-ledger rows need a primary-key tiebreaker for deterministic paging.
+  assert.match(q.sql, /ORDER BY ledger DESC, id DESC/);
+  assert.match(q.sql, /\bLIMIT \$3\b/);
+  verifySqlSnapshot('getAccountOperations_representative', q.sql, q.params);
+});
 
 // ─── Transactions By Hashes SQL Snapshots ───────────────────────────────────
 // getTransactionsByHashes backs the transaction DataLoader. It takes no optional
