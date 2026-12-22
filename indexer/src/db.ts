@@ -9,6 +9,7 @@ import { PREPARED_STATEMENTS } from './preparedStatements';
 const log = subsystem('db');
 import { parseContractSchema, type ContractSchema } from './customSchema';
 import type { DecodedCustomEvent } from './customDecode';
+import { decodeTokenTransfers, type TokenTransfer } from './tokenTransfers';
 import { claimableBalanceId } from './claimableBalanceId';
 import { refreshActivityRollupsForTimestamp } from './activityRollups';
 import { StrKey, xdr } from '@stellar/stellar-sdk';
@@ -826,12 +827,66 @@ export async function insertContractEvents(
     throw err;
   }
 
+  const transfers = decodeTokenTransfers(events);
+  if (transfers.length > 0) {
+    try {
+      await insertTokenTransfers(pool, network, transfers);
+    } catch (err) {
+      // Token decoding is an addition on top of contract_events. A missing
+      // migration or malformed row must not block generic event indexing.
+      log.error(
+        { network, transfers: transfers.length, err: err instanceof Error ? err.message : String(err) },
+        'token transfer indexing failed; generic event indexing unaffected'
+      );
+    }
+  }
+
   await notifyIndexed(pool, {
     kind: 'events',
     network,
     ledger: highestLedger,
     events: events.length,
   });
+}
+
+/**
+ * Store decoded SEP-41 token movements.
+ *
+ * The conflict key is the source event id plus the network, so re-indexing a
+ * ledger range writes the same rows once and leaves them unchanged.
+ */
+export async function insertTokenTransfers(
+  pool: Pool,
+  network: string,
+  transfers: TokenTransfer[]
+): Promise<void> {
+  if (transfers.length === 0) return;
+
+  try {
+    for (const transfer of transfers) {
+      await pool.query({
+        text: `INSERT INTO token_transfers (event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+               ON CONFLICT (event_id, network) DO NOTHING`,
+        values: [
+          transfer.eventId,
+          transfer.contractId,
+          transfer.ledger,
+          transfer.createdAt,
+          transfer.pagingToken,
+          transfer.transactionHash,
+          transfer.type,
+          transfer.from,
+          transfer.to,
+          transfer.amount,
+          network,
+        ],
+      });
+    }
+  } catch (err) {
+    logCheckViolation({ network, transfers: transfers.length }, err);
+    throw err;
+  }
 }
 
 export async function getLatestIndexedEventLedger(pool: Pool, network: string): Promise<number> {

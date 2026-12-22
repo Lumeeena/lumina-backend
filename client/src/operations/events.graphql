@@ -24,3 +24,269 @@ query ContractEvents(
     }
   }
 }
+
+query Effects($network: Network, $account: String, $type: EffectType, $limit: Int, $cursor: String) {
+  effects(network: $network, account: $account, type: $type, limit: $limit, cursor: $cursor) {
+    items {
+      id
+      pagingToken
+      account
+      type
+      typeId
+      operationId
+      ledger
+      createdAt
+      details {
+        ... on AccountCreatedEffectDetails {
+          startingBalance
+        }
+        ... on AccountBalanceEffectDetails {
+          amount
+          asset
+        }
+        ... on ContractBalanceEffectDetails {
+          contract
+          amount
+          asset
+        }
+        ... on AccountThresholdsEffectDetails {
+          lowThreshold
+          medThreshold
+          highThreshold
+        }
+        ... on AccountHomeDomainEffectDetails {
+          homeDomain
+        }
+        ... on AccountFlagsEffectDetails {
+          authRequired
+          authRevocable
+          authImmutable
+          authClawbackEnabled
+        }
+        ... on SignerEffectDetails {
+          publicKey
+          key
+          weight
+        }
+        ... on TrustlineEffectDetails {
+          asset
+          limit
+          liquidityPoolId
+        }
+        ... on TrustlineAuthorizationEffectDetails {
+          trustor
+          asset
+          authorized
+          authorizedToMaintainLiabilities
+          clawbackEnabled
+        }
+        ... on TradeEffectDetails {
+          seller
+          offerId
+          soldAmount
+          soldAsset
+          boughtAmount
+          boughtAsset
+        }
+        ... on DataEffectDetails {
+          name
+          value
+        }
+        ... on SequenceBumpedEffectDetails {
+          newSequence
+        }
+        ... on ClaimableBalanceEffectDetails {
+          balanceId
+          asset
+          amount
+          predicate
+        }
+        ... on SponsorshipEffectDetails {
+          sponsor
+          formerSponsor
+          newSponsor
+          signer
+          dataName
+          asset
+          liquidityPoolId
+          balanceId
+        }
+        ... on LiquidityPoolEffectDetails {
+          liquidityPoolId
+          feeBp
+          totalShares
+          totalTrustlines
+          reserves {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesDeposited {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesReceived {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesRevoked {
+            asset
+            amount
+            claimableBalanceId
+          }
+          sharesReceived
+          sharesRedeemed
+          sharesRevoked
+          sold {
+            asset
+            amount
+            claimableBalanceId
+          }
+          bought {
+            asset
+            amount
+            claimableBalanceId
+          }
+        }
+        ... on UnrecognizedEffectDetails {
+          raw
+        }
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query ClaimableBalances(
+  $network: Network
+  $claimant: String
+  $sponsor: String
+  $asset: String
+  $includeClaimed: Boolean
+  $limit: Int
+  $cursor: String
+) {
+  claimableBalances(
+    network: $network
+    claimant: $claimant
+    sponsor: $sponsor
+    asset: $asset
+    includeClaimed: $includeClaimed
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      network
+      id
+      asset
+      amount
+      sponsor
+      status
+      claimedBy
+      claimedAt
+      claimedLedger
+      createdLedger
+      createdAt
+      claimableNow
+      claimants {
+        destination
+        predicate
+        claimableNow
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+    evaluatedAt
+  }
+}
+
+query CustomEvents(
+  $network: Network
+  $contractId: String!
+  $event: String!
+  $where: [CustomEventFilter!]
+  $limit: Int
+  $cursor: String
+  $direction: PaginationDirection
+  $order: LedgerOrder
+) {
+  customEvents(
+    network: $network
+    contractId: $contractId
+    event: $event
+    where: $where
+    limit: $limit
+    cursor: $cursor
+    direction: $direction
+    order: $order
+  ) {
+    items {
+      eventId
+      contractId
+      eventName
+      ledger
+      createdAt
+      schemaVersion
+      fields {
+        name
+        type
+        value
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query ContractStorageEntries(
+  $network: Network
+  $contractId: String!
+  $durability: ContractStorageDurability
+  $keyPrefix: String
+  $limit: Int
+  $cursor: String
+  $direction: PaginationDirection
+) {
+  contractStorageEntries(
+    network: $network
+    contractId: $contractId
+    durability: $durability
+    keyPrefix: $keyPrefix
+    limit: $limit
+    cursor: $cursor
+    direction: $direction
+  ) {
+    items {
+      contractId
+      key
+      durability
+      state
+      value
+      valueXdr
+      lastModifiedLedger
+      liveUntilLedger
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query ContractStorageKeyHistory($network: Network, $contractId: String!, $key: String!, $limit: Int, $cursor: String) {
+  contractStorageKeyHistory(network: $network, contractId: $contractId, key: $key, limit: $limit, cursor: $cursor) {
+    items {
+      value
+      ledger
+      createdAt
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}

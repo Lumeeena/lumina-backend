@@ -56,3 +56,79 @@ query AssetDetail($network: Network, $asset: String!, $from: String, $to: String
     }
   }
 }
+
+query Contracts($network: Network, $limit: Int, $cursor: String) {
+  contracts(network: $network, limit: $limit, cursor: $cursor) {
+    contractId
+    deployer
+    wasmHash
+    deployedLedger
+    deployedAt
+  }
+}
+
+query Contract($network: Network, $contractId: String!) {
+  contract(network: $network, contractId: $contractId) {
+    contractId
+    deployer
+    wasmHash
+    deployedLedger
+    deployedAt
+  }
+}
+
+query NetworkStats(
+  $network: Network
+  $startTime: String!
+  $endTime: String!
+  $granularity: Granularity
+  $limit: Int
+) {
+  networkStats(
+    network: $network
+    startTime: $startTime
+    endTime: $endTime
+    granularity: $granularity
+    limit: $limit
+  ) {
+    bucketStart
+    transactionCount
+    operationCount
+    activeAccounts
+    totalVolume
+  }
+}
+
+query ActivityRollups(
+  $network: Network
+  $granularity: Granularity
+  $startTime: String!
+  $endTime: String!
+  $limit: Int
+) {
+  activityRollups(
+    network: $network
+    granularity: $granularity
+    startTime: $startTime
+    endTime: $endTime
+    limit: $limit
+  ) {
+    bucketStart
+    granularity
+    network
+    transactionCount
+    operationCount
+    activeAccounts
+    totalVolume
+  }
+}
+
+query TopAccounts($network: Network, $window: TopAccountsWindow, $limit: Int) {
+  topAccounts(network: $network, window: $window, limit: $limit) {
+    account
+    operationCount
+    tradeCount
+    totalVolume
+    score
+  }
+}

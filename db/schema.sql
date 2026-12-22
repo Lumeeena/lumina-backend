@@ -264,6 +264,40 @@ CREATE INDEX idx_events_created_at   ON contract_events (created_at DESC);
 CREATE INDEX idx_events_topics       ON contract_events USING GIN (topics);
 CREATE INDEX idx_events_transaction  ON contract_events (transaction_hash, network);
 
+-- ─── SEP-41 token transfers ─────────────────────────────────────────────────
+-- Decoded token movements from SEP-41 transfer, mint, burn and clawback events.
+-- The event id and network identify a row, so re-indexing a ledger range is
+-- idempotent (see db/migrations/20261222120000_token_transfers.sql).
+CREATE TABLE IF NOT EXISTS token_transfers (
+    event_id          TEXT NOT NULL,
+    contract_id       TEXT NOT NULL,
+    ledger            BIGINT NOT NULL,
+    created_at        TIMESTAMPTZ NOT NULL,
+    paging_token      TEXT NOT NULL,
+    transaction_hash  TEXT,
+    event_type        TEXT NOT NULL,
+    from_address      TEXT,
+    to_address        TEXT,
+    amount            NUMERIC NOT NULL,
+    network           TEXT NOT NULL DEFAULT 'mainnet',
+    indexed_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (event_id, network),
+    CONSTRAINT token_transfers_event_id_check      CHECK (event_id <> ''),
+    CONSTRAINT token_transfers_contract_id_check   CHECK (contract_id <> ''),
+    CONSTRAINT token_transfers_ledger_check        CHECK (ledger > 0),
+    CONSTRAINT token_transfers_paging_token_check  CHECK (paging_token <> ''),
+    CONSTRAINT token_transfers_event_type_check    CHECK (event_type IN ('transfer', 'mint', 'burn', 'clawback')),
+    CONSTRAINT token_transfers_amount_check        CHECK (amount >= 0)
+);
+CREATE INDEX IF NOT EXISTS idx_token_transfers_contract_ledger
+    ON token_transfers (contract_id, network, ledger DESC);
+CREATE INDEX IF NOT EXISTS idx_token_transfers_from
+    ON token_transfers (from_address, network, ledger DESC);
+CREATE INDEX IF NOT EXISTS idx_token_transfers_to
+    ON token_transfers (to_address, network, ledger DESC);
+CREATE INDEX IF NOT EXISTS idx_token_transfers_ledger
+    ON token_transfers (network, ledger DESC);
+
 -- ─── Custom per-contract event schemas ───────────────────────────────────
 -- One row per contract that has registered a schema. The definition is stored
 -- as JSONB rather than shredded into tables because it is read whole, once per

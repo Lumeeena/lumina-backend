@@ -25,3 +25,37 @@ query AccountSigners($address: String!) {
     weight
   }
 }
+
+query Accounts(
+  $network: Network
+  $orderBy: AccountOrder
+  $limit: Int
+  $cursor: String
+  $includeTotalCount: Boolean
+) {
+  accounts(
+    network: $network
+    orderBy: $orderBy
+    limit: $limit
+    cursor: $cursor
+    includeTotalCount: $includeTotalCount
+  ) {
+    items {
+      ...AccountFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query AccountLifecycle($network: Network, $address: String!, $limit: Int, $cursor: String) {
+  accountLifecycle(network: $network, address: $address, limit: $limit, cursor: $cursor) {
+    items {
+      ...OperationFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}

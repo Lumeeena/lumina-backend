@@ -5,11 +5,41 @@ type Exact<T extends { [key: string]: unknown }> = { [K in keyof T]: T[K] };
 /** Internal type. DO NOT USE DIRECTLY. */
 export type Incremental<T> = T | { [P in keyof T]?: P extends ' $fragmentName' | '__typename' ? T[P] : never };
 import type { DocumentTypeDecoration } from '@graphql-typed-document-node/core';
+/** Order for the `accounts` listing. */
+export type AccountOrder =
+  /** Address ascending. */
+  | 'ADDRESS'
+  /** Most recently active first. */
+  | 'RECENT_ACTIVITY';
+
 export type AssetSort =
   /** Sort by holder count, descending. */
   | 'HOLDERS'
   /** Sort by recent volume, descending. */
   | 'VOLUME';
+
+/** Lifecycle status of an indexed claimable balance. */
+export type ClaimableBalanceStatus =
+  /** Claimed by one of its claimants. */
+  | 'CLAIMED'
+  /** Returned to the sponsor by the clawback of a failed claim. */
+  | 'CLAWED_BACK'
+  /** Still claimable; no claim or clawback has been observed. */
+  | 'UNCLAIMED';
+
+/** How long a contract storage entry survives without being touched. */
+export type ContractStorageDurability =
+  /** Survives ledger close; may be archived when its TTL expires. */
+  | 'PERSISTENT'
+  /** Evicted at ledger close; never archived. */
+  | 'TEMPORARY';
+
+/** Whether an entry is currently readable, or has been archived. */
+export type ContractStorageEntryState =
+  /** Currently live and readable. */
+  | 'ACTIVE'
+  /** TTL expired; retained for the contract, inaccessible until restored. */
+  | 'ARCHIVED';
 
 /** Precision of a reported count. */
 export type CountPrecision =
@@ -17,6 +47,147 @@ export type CountPrecision =
   | 'ESTIMATE'
   /** Exact count derived from a table scan or index. */
   | 'EXACT';
+
+/** One filter clause for `customEvents`. */
+export type CustomEventFilter = {
+  /** Field to compare, as the contract's registered schema names it. */
+  field: string;
+  /** Comparison to apply. */
+  op: FilterOp;
+  /** Value to compare against, as a string; coerced to the field's declared type. */
+  value?: string | null | undefined;
+};
+
+/** An effect type, Horizon's name upper-cased (`account_credited` is `ACCOUNT_CREDITED`). */
+export type EffectType =
+  /** A new account was created and funded. */
+  | 'ACCOUNT_CREATED'
+  /** The account received an asset. */
+  | 'ACCOUNT_CREDITED'
+  /** The account sent an asset. */
+  | 'ACCOUNT_DEBITED'
+  /** The account's authorization flags changed. */
+  | 'ACCOUNT_FLAGS_UPDATED'
+  /** The account's home domain changed. */
+  | 'ACCOUNT_HOME_DOMAIN_UPDATED'
+  /** The account's inflation destination changed (inflation is retired). */
+  | 'ACCOUNT_INFLATION_DESTINATION_UPDATED'
+  /** The account was merged away. */
+  | 'ACCOUNT_REMOVED'
+  /** The account's reserve became sponsored. */
+  | 'ACCOUNT_SPONSORSHIP_CREATED'
+  /** The account's reserve is no longer sponsored. */
+  | 'ACCOUNT_SPONSORSHIP_REMOVED'
+  /** The account's reserve sponsor changed. */
+  | 'ACCOUNT_SPONSORSHIP_UPDATED'
+  /** The account's signature thresholds changed. */
+  | 'ACCOUNT_THRESHOLDS_UPDATED'
+  /** The account was named a claimant of a claimable balance. */
+  | 'CLAIMABLE_BALANCE_CLAIMANT_CREATED'
+  /** The account claimed a claimable balance. */
+  | 'CLAIMABLE_BALANCE_CLAIMED'
+  /** The issuer clawed back a claimable balance. */
+  | 'CLAIMABLE_BALANCE_CLAWED_BACK'
+  /** A claimable balance was created. */
+  | 'CLAIMABLE_BALANCE_CREATED'
+  /** A claimable balance's reserve became sponsored. */
+  | 'CLAIMABLE_BALANCE_SPONSORSHIP_CREATED'
+  /** A claimable balance's reserve is no longer sponsored. */
+  | 'CLAIMABLE_BALANCE_SPONSORSHIP_REMOVED'
+  /** A claimable balance's reserve sponsor changed. */
+  | 'CLAIMABLE_BALANCE_SPONSORSHIP_UPDATED'
+  /** A contract received an asset (Stellar Asset Contract). */
+  | 'CONTRACT_CREDITED'
+  /** A contract sent an asset (Stellar Asset Contract). */
+  | 'CONTRACT_DEBITED'
+  /** A data entry was added. */
+  | 'DATA_CREATED'
+  /** A data entry was removed. */
+  | 'DATA_REMOVED'
+  /** A data entry's reserve became sponsored. */
+  | 'DATA_SPONSORSHIP_CREATED'
+  /** A data entry's reserve is no longer sponsored. */
+  | 'DATA_SPONSORSHIP_REMOVED'
+  /** A data entry's reserve sponsor changed. */
+  | 'DATA_SPONSORSHIP_UPDATED'
+  /** A data entry's value changed. */
+  | 'DATA_UPDATED'
+  /** A liquidity pool was created. */
+  | 'LIQUIDITY_POOL_CREATED'
+  /** The account deposited into a liquidity pool. */
+  | 'LIQUIDITY_POOL_DEPOSITED'
+  /** A liquidity pool was removed. */
+  | 'LIQUIDITY_POOL_REMOVED'
+  /** The issuer revoked the account's pool shares. */
+  | 'LIQUIDITY_POOL_REVOKED'
+  /** A liquidity pool was traded against. */
+  | 'LIQUIDITY_POOL_TRADE'
+  /** The account withdrew from a liquidity pool. */
+  | 'LIQUIDITY_POOL_WITHDREW'
+  /** An offer was created (Horizon no longer emits this). */
+  | 'OFFER_CREATED'
+  /** An offer was removed (Horizon no longer emits this). */
+  | 'OFFER_REMOVED'
+  /** An offer was updated (Horizon no longer emits this). */
+  | 'OFFER_UPDATED'
+  /** The account's sequence number was bumped. */
+  | 'SEQUENCE_BUMPED'
+  /** A signer was added to the account. */
+  | 'SIGNER_CREATED'
+  /** A signer was removed from the account. */
+  | 'SIGNER_REMOVED'
+  /** A signer's reserve became sponsored. */
+  | 'SIGNER_SPONSORSHIP_CREATED'
+  /** A signer's reserve is no longer sponsored. */
+  | 'SIGNER_SPONSORSHIP_REMOVED'
+  /** A signer's reserve sponsor changed. */
+  | 'SIGNER_SPONSORSHIP_UPDATED'
+  /** A signer's weight changed. */
+  | 'SIGNER_UPDATED'
+  /** An offer was crossed on the DEX. */
+  | 'TRADE'
+  /** The issuer authorized a trustline (legacy effect). */
+  | 'TRUSTLINE_AUTHORIZED'
+  /** The issuer authorized a trustline to maintain liabilities only (legacy effect). */
+  | 'TRUSTLINE_AUTHORIZED_TO_MAINTAIN_LIABILITIES'
+  /** The account added a trustline. */
+  | 'TRUSTLINE_CREATED'
+  /** The issuer deauthorized a trustline (legacy effect). */
+  | 'TRUSTLINE_DEAUTHORIZED'
+  /** The issuer changed a trustline's flags. */
+  | 'TRUSTLINE_FLAGS_UPDATED'
+  /** The account removed a trustline. */
+  | 'TRUSTLINE_REMOVED'
+  /** A trustline's reserve became sponsored. */
+  | 'TRUSTLINE_SPONSORSHIP_CREATED'
+  /** A trustline's reserve is no longer sponsored. */
+  | 'TRUSTLINE_SPONSORSHIP_REMOVED'
+  /** A trustline's reserve sponsor changed. */
+  | 'TRUSTLINE_SPONSORSHIP_UPDATED'
+  /** A trustline's limit changed. */
+  | 'TRUSTLINE_UPDATED';
+
+/** Comparison used by a `CustomEventFilter`. */
+export type FilterOp =
+  /** Equal to. */
+  | 'EQ'
+  /** Greater than. */
+  | 'GT'
+  /** Greater than or equal to. */
+  | 'GTE'
+  /** Less than. */
+  | 'LT'
+  /** Less than or equal to. */
+  | 'LTE'
+  /** Not equal to. */
+  | 'NE';
+
+/** Time bucket width for rolled-up network statistics and activity rollups. */
+export type Granularity =
+  /** One-day aggregation buckets. */
+  | 'DAY'
+  /** One-hour aggregation buckets. */
+  | 'HOUR';
 
 export type LedgerOrder =
   | 'ASC'
@@ -90,6 +261,17 @@ export type PaginationDirection =
   /** Walk forwards towards older entries (or next page in sort order). */
   | 'FORWARD';
 
+/** Lookback window for the `topAccounts` activity leaderboard. */
+export type TopAccountsWindow =
+  /** All indexed history, with no time bound. */
+  | 'ALL'
+  /** Last 24 hours of indexed activity. */
+  | 'DAY_1'
+  /** Last 30 days of indexed activity. */
+  | 'DAY_30'
+  /** Last 7 days of indexed activity. */
+  | 'DAY_7';
+
 /** Asset input filter for querying trades. */
 export type TradeAssetInput = {
   assetCode?: string | null | undefined;
@@ -124,6 +306,27 @@ export type AccountSignersQueryVariables = Exact<{
 
 export type AccountSignersQuery = { accountSigners: Array<{ key: string, type: string, weight: number }> };
 
+export type AccountsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  orderBy?: AccountOrder | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+  includeTotalCount?: boolean | null | undefined;
+}>;
+
+
+export type AccountsQuery = { accounts: { items: Array<{ address: string, sequence: string, subentryCount: number, lastModifiedLedger: number, numSponsored: number, numSponsoring: number, balances: Array<{ assetType: string, assetCode: string | null, assetIssuer: string | null, balance: string, limit: string | null, buyingLiabilities: string | null, sellingLiabilities: string | null }>, flags: { authRequired: boolean, authRevocable: boolean, authImmutable: boolean, authClawbackEnabled: boolean }, thresholds: { lowThreshold: number, medThreshold: number, highThreshold: number } }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
+export type AccountLifecycleQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  address: string;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+}>;
+
+
+export type AccountLifecycleQuery = { accountLifecycle: { items: Array<{ id: string, type: OperationType, createdAt: string, transactionHash: string, sourceAccount: string, from: string | null, to: string | null, amount: string | null, asset: string | null, startingBalance: string | null, funder: string | null, createdAccount: string | null, mergeDestination: string | null, offerId: string | null, price: string | null, selling: string | null, buying: string | null, bumpSequence: string | null, dataName: string | null, dataValue: string | null }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
 export type ContractEventsQueryVariables = Exact<{
   network?: Network | null | undefined;
   contractId: string;
@@ -136,6 +339,68 @@ export type ContractEventsQueryVariables = Exact<{
 
 
 export type ContractEventsQuery = { events: { items: Array<{ id: string, type: string, contractId: string, ledger: number, createdAt: string, pagingToken: string, topics: Array<string>, value: string | null, transactionHash: string | null }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
+export type EffectsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  account?: string | null | undefined;
+  type?: EffectType | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+}>;
+
+
+export type EffectsQuery = { effects: { items: Array<{ id: string, pagingToken: string, account: string, type: string, typeId: number, operationId: string, ledger: number, createdAt: string, details: { startingBalance: string | null } | { amount: string | null, asset: string | null } | { contract: string | null, amount: string | null, asset: string | null } | { lowThreshold: number | null, medThreshold: number | null, highThreshold: number | null } | { homeDomain: string | null } | { authRequired: boolean | null, authRevocable: boolean | null, authImmutable: boolean | null, authClawbackEnabled: boolean | null } | { publicKey: string | null, key: string | null, weight: number | null } | { asset: string | null, limit: string | null, liquidityPoolId: string | null } | { trustor: string | null, asset: string | null, authorized: boolean | null, authorizedToMaintainLiabilities: boolean | null, clawbackEnabled: boolean | null } | { seller: string | null, offerId: string | null, soldAmount: string | null, soldAsset: string | null, boughtAmount: string | null, boughtAsset: string | null } | { name: string | null, value: string | null } | { newSequence: string | null } | { balanceId: string | null, asset: string | null, amount: string | null, predicate: string | null } | { sponsor: string | null, formerSponsor: string | null, newSponsor: string | null, signer: string | null, dataName: string | null, asset: string | null, liquidityPoolId: string | null, balanceId: string | null } | { liquidityPoolId: string | null, feeBp: number | null, totalShares: string | null, totalTrustlines: string | null, reserves: Array<{ asset: string | null, amount: string | null, claimableBalanceId: string | null }> | null, reservesDeposited: Array<{ asset: string | null, amount: string | null, claimableBalanceId: string | null }> | null, reservesReceived: Array<{ asset: string | null, amount: string | null, claimableBalanceId: string | null }> | null, reservesRevoked: Array<{ asset: string | null, amount: string | null, claimableBalanceId: string | null }> | null, sharesReceived: string | null, sharesRedeemed: string | null, sharesRevoked: string | null, sold: { asset: string | null, amount: string | null, claimableBalanceId: string | null } | null, bought: { asset: string | null, amount: string | null, claimableBalanceId: string | null } | null } | { raw: string } | null }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
+export type ClaimableBalancesQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  claimant?: string | null | undefined;
+  sponsor?: string | null | undefined;
+  asset?: string | null | undefined;
+  includeClaimed?: boolean | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+}>;
+
+
+export type ClaimableBalancesQuery = { claimableBalances: { items: Array<{ network: string, id: string, asset: string, amount: string, sponsor: string | null, status: ClaimableBalanceStatus, claimedBy: string | null, claimedAt: string | null, claimedLedger: number | null, createdLedger: number, createdAt: string | null, claimableNow: boolean | null, claimants: Array<{ destination: string, predicate: string, claimableNow: boolean | null }> }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null }, evaluatedAt: string | null } };
+
+export type CustomEventsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  contractId: string;
+  event: string;
+  where?: Array<CustomEventFilter> | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+  direction?: PaginationDirection | null | undefined;
+  order?: LedgerOrder | null | undefined;
+}>;
+
+
+export type CustomEventsQuery = { customEvents: { items: Array<{ eventId: string, contractId: string, eventName: string, ledger: number, createdAt: string, schemaVersion: number, fields: Array<{ name: string, type: string, value: string | null }> }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
+export type ContractStorageEntriesQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  contractId: string;
+  durability?: ContractStorageDurability | null | undefined;
+  keyPrefix?: string | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+  direction?: PaginationDirection | null | undefined;
+}>;
+
+
+export type ContractStorageEntriesQuery = { contractStorageEntries: { items: Array<{ contractId: string, key: string, durability: ContractStorageDurability, state: ContractStorageEntryState, value: string | null, valueXdr: string | null, lastModifiedLedger: number, liveUntilLedger: number | null }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
+
+export type ContractStorageKeyHistoryQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  contractId: string;
+  key: string;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+}>;
+
+
+export type ContractStorageKeyHistoryQuery = { contractStorageKeyHistory: { items: Array<{ value: string | null, ledger: number, createdAt: string }>, pageInfo: { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null } } };
 
 export type PageInfoFieldsFragment = { hasNextPage: boolean, hasPreviousPage: boolean, startCursor: string | null, endCursor: string | null, cursor: string | null, totalCount: { value: number, precision: CountPrecision, isEstimate: boolean } | null };
 
@@ -219,6 +484,54 @@ export type AssetDetailQueryVariables = Exact<{
 
 
 export type AssetDetailQuery = { asset: { asset: string, code: string | null, issuer: string | null, native: boolean, supply: string, holders: number, series: Array<{ bucketStart: string, bucketEnd: string, volume: string, operationCount: number }> } };
+
+export type ContractsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  limit?: number | null | undefined;
+  cursor?: string | null | undefined;
+}>;
+
+
+export type ContractsQuery = { contracts: Array<{ contractId: string, deployer: string, wasmHash: string, deployedLedger: number, deployedAt: string }> };
+
+export type ContractQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  contractId: string;
+}>;
+
+
+export type ContractQuery = { contract: { contractId: string, deployer: string, wasmHash: string, deployedLedger: number, deployedAt: string } | null };
+
+export type NetworkStatsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  startTime: string;
+  endTime: string;
+  granularity?: Granularity | null | undefined;
+  limit?: number | null | undefined;
+}>;
+
+
+export type NetworkStatsQuery = { networkStats: Array<{ bucketStart: string, transactionCount: number, operationCount: number, activeAccounts: number, totalVolume: string }> };
+
+export type ActivityRollupsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  granularity?: Granularity | null | undefined;
+  startTime: string;
+  endTime: string;
+  limit?: number | null | undefined;
+}>;
+
+
+export type ActivityRollupsQuery = { activityRollups: Array<{ bucketStart: string, granularity: Granularity, network: string, transactionCount: number, operationCount: number, activeAccounts: number, totalVolume: string }> };
+
+export type TopAccountsQueryVariables = Exact<{
+  network?: Network | null | undefined;
+  window?: TopAccountsWindow | null | undefined;
+  limit?: number | null | undefined;
+}>;
+
+
+export type TopAccountsQuery = { topAccounts: Array<{ account: string, operationCount: number, tradeCount: number, totalVolume: string, score: number }> };
 
 export type OperationsQueryVariables = Exact<{
   network?: Network | null | undefined;
@@ -492,6 +805,113 @@ export const AccountSignersDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<AccountSignersQuery, AccountSignersQueryVariables>;
+export const AccountsDocument = new TypedDocumentString(`
+    query Accounts($network: Network, $orderBy: AccountOrder, $limit: Int, $cursor: String, $includeTotalCount: Boolean) {
+  accounts(
+    network: $network
+    orderBy: $orderBy
+    limit: $limit
+    cursor: $cursor
+    includeTotalCount: $includeTotalCount
+  ) {
+    items {
+      ...AccountFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}
+fragment AccountFields on Account {
+  address
+  sequence
+  subentryCount
+  lastModifiedLedger
+  numSponsored
+  numSponsoring
+  balances {
+    assetType
+    assetCode
+    assetIssuer
+    balance
+    limit
+    buyingLiabilities
+    sellingLiabilities
+  }
+  flags {
+    authRequired
+    authRevocable
+    authImmutable
+    authClawbackEnabled
+  }
+  thresholds {
+    lowThreshold
+    medThreshold
+    highThreshold
+  }
+}`) as unknown as TypedDocumentString<AccountsQuery, AccountsQueryVariables>;
+export const AccountLifecycleDocument = new TypedDocumentString(`
+    query AccountLifecycle($network: Network, $address: String!, $limit: Int, $cursor: String) {
+  accountLifecycle(
+    network: $network
+    address: $address
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      ...OperationFields
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}
+fragment OperationFields on Operation {
+  id
+  type
+  createdAt
+  transactionHash
+  sourceAccount
+  from
+  to
+  amount
+  asset
+  startingBalance
+  funder
+  createdAccount
+  mergeDestination
+  offerId
+  price
+  selling
+  buying
+  bumpSequence
+  dataName
+  dataValue
+}`) as unknown as TypedDocumentString<AccountLifecycleQuery, AccountLifecycleQueryVariables>;
 export const ContractEventsDocument = new TypedDocumentString(`
     query ContractEvents($network: Network, $contractId: String!, $topic: String, $limit: Int, $cursor: String, $direction: PaginationDirection, $order: LedgerOrder) {
   events(
@@ -534,6 +954,319 @@ fragment ContractEventFields on ContractEvent {
   value
   transactionHash
 }`) as unknown as TypedDocumentString<ContractEventsQuery, ContractEventsQueryVariables>;
+export const EffectsDocument = new TypedDocumentString(`
+    query Effects($network: Network, $account: String, $type: EffectType, $limit: Int, $cursor: String) {
+  effects(
+    network: $network
+    account: $account
+    type: $type
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      id
+      pagingToken
+      account
+      type
+      typeId
+      operationId
+      ledger
+      createdAt
+      details {
+        ... on AccountCreatedEffectDetails {
+          startingBalance
+        }
+        ... on AccountBalanceEffectDetails {
+          amount
+          asset
+        }
+        ... on ContractBalanceEffectDetails {
+          contract
+          amount
+          asset
+        }
+        ... on AccountThresholdsEffectDetails {
+          lowThreshold
+          medThreshold
+          highThreshold
+        }
+        ... on AccountHomeDomainEffectDetails {
+          homeDomain
+        }
+        ... on AccountFlagsEffectDetails {
+          authRequired
+          authRevocable
+          authImmutable
+          authClawbackEnabled
+        }
+        ... on SignerEffectDetails {
+          publicKey
+          key
+          weight
+        }
+        ... on TrustlineEffectDetails {
+          asset
+          limit
+          liquidityPoolId
+        }
+        ... on TrustlineAuthorizationEffectDetails {
+          trustor
+          asset
+          authorized
+          authorizedToMaintainLiabilities
+          clawbackEnabled
+        }
+        ... on TradeEffectDetails {
+          seller
+          offerId
+          soldAmount
+          soldAsset
+          boughtAmount
+          boughtAsset
+        }
+        ... on DataEffectDetails {
+          name
+          value
+        }
+        ... on SequenceBumpedEffectDetails {
+          newSequence
+        }
+        ... on ClaimableBalanceEffectDetails {
+          balanceId
+          asset
+          amount
+          predicate
+        }
+        ... on SponsorshipEffectDetails {
+          sponsor
+          formerSponsor
+          newSponsor
+          signer
+          dataName
+          asset
+          liquidityPoolId
+          balanceId
+        }
+        ... on LiquidityPoolEffectDetails {
+          liquidityPoolId
+          feeBp
+          totalShares
+          totalTrustlines
+          reserves {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesDeposited {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesReceived {
+            asset
+            amount
+            claimableBalanceId
+          }
+          reservesRevoked {
+            asset
+            amount
+            claimableBalanceId
+          }
+          sharesReceived
+          sharesRedeemed
+          sharesRevoked
+          sold {
+            asset
+            amount
+            claimableBalanceId
+          }
+          bought {
+            asset
+            amount
+            claimableBalanceId
+          }
+        }
+        ... on UnrecognizedEffectDetails {
+          raw
+        }
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}`) as unknown as TypedDocumentString<EffectsQuery, EffectsQueryVariables>;
+export const ClaimableBalancesDocument = new TypedDocumentString(`
+    query ClaimableBalances($network: Network, $claimant: String, $sponsor: String, $asset: String, $includeClaimed: Boolean, $limit: Int, $cursor: String) {
+  claimableBalances(
+    network: $network
+    claimant: $claimant
+    sponsor: $sponsor
+    asset: $asset
+    includeClaimed: $includeClaimed
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      network
+      id
+      asset
+      amount
+      sponsor
+      status
+      claimedBy
+      claimedAt
+      claimedLedger
+      createdLedger
+      createdAt
+      claimableNow
+      claimants {
+        destination
+        predicate
+        claimableNow
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+    evaluatedAt
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}`) as unknown as TypedDocumentString<ClaimableBalancesQuery, ClaimableBalancesQueryVariables>;
+export const CustomEventsDocument = new TypedDocumentString(`
+    query CustomEvents($network: Network, $contractId: String!, $event: String!, $where: [CustomEventFilter!], $limit: Int, $cursor: String, $direction: PaginationDirection, $order: LedgerOrder) {
+  customEvents(
+    network: $network
+    contractId: $contractId
+    event: $event
+    where: $where
+    limit: $limit
+    cursor: $cursor
+    direction: $direction
+    order: $order
+  ) {
+    items {
+      eventId
+      contractId
+      eventName
+      ledger
+      createdAt
+      schemaVersion
+      fields {
+        name
+        type
+        value
+      }
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}`) as unknown as TypedDocumentString<CustomEventsQuery, CustomEventsQueryVariables>;
+export const ContractStorageEntriesDocument = new TypedDocumentString(`
+    query ContractStorageEntries($network: Network, $contractId: String!, $durability: ContractStorageDurability, $keyPrefix: String, $limit: Int, $cursor: String, $direction: PaginationDirection) {
+  contractStorageEntries(
+    network: $network
+    contractId: $contractId
+    durability: $durability
+    keyPrefix: $keyPrefix
+    limit: $limit
+    cursor: $cursor
+    direction: $direction
+  ) {
+    items {
+      contractId
+      key
+      durability
+      state
+      value
+      valueXdr
+      lastModifiedLedger
+      liveUntilLedger
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}`) as unknown as TypedDocumentString<ContractStorageEntriesQuery, ContractStorageEntriesQueryVariables>;
+export const ContractStorageKeyHistoryDocument = new TypedDocumentString(`
+    query ContractStorageKeyHistory($network: Network, $contractId: String!, $key: String!, $limit: Int, $cursor: String) {
+  contractStorageKeyHistory(
+    network: $network
+    contractId: $contractId
+    key: $key
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      value
+      ledger
+      createdAt
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+    fragment PageInfoFields on PageInfo {
+  hasNextPage
+  hasPreviousPage
+  startCursor
+  endCursor
+  cursor
+  totalCount {
+    value
+    precision
+    isEstimate
+  }
+}`) as unknown as TypedDocumentString<ContractStorageKeyHistoryQuery, ContractStorageKeyHistoryQueryVariables>;
 export const LedgersDocument = new TypedDocumentString(`
     query Ledgers($network: Network, $limit: Int, $cursor: String, $includeTotalCount: Boolean) {
   ledgers(
@@ -717,6 +1450,86 @@ export const AssetDetailDocument = new TypedDocumentString(`
   }
 }
     `) as unknown as TypedDocumentString<AssetDetailQuery, AssetDetailQueryVariables>;
+export const ContractsDocument = new TypedDocumentString(`
+    query Contracts($network: Network, $limit: Int, $cursor: String) {
+  contracts(
+    network: $network
+    limit: $limit
+    cursor: $cursor
+  ) {
+    contractId
+    deployer
+    wasmHash
+    deployedLedger
+    deployedAt
+  }
+}
+    `) as unknown as TypedDocumentString<ContractsQuery, ContractsQueryVariables>;
+export const ContractDocument = new TypedDocumentString(`
+    query Contract($network: Network, $contractId: String!) {
+  contract(
+    network: $network
+    contractId: $contractId
+  ) {
+    contractId
+    deployer
+    wasmHash
+    deployedLedger
+    deployedAt
+  }
+}
+    `) as unknown as TypedDocumentString<ContractQuery, ContractQueryVariables>;
+export const NetworkStatsDocument = new TypedDocumentString(`
+    query NetworkStats($network: Network, $startTime: String!, $endTime: String!, $granularity: Granularity, $limit: Int) {
+  networkStats(
+    network: $network
+    startTime: $startTime
+    endTime: $endTime
+    granularity: $granularity
+    limit: $limit
+  ) {
+    bucketStart
+    transactionCount
+    operationCount
+    activeAccounts
+    totalVolume
+  }
+}
+    `) as unknown as TypedDocumentString<NetworkStatsQuery, NetworkStatsQueryVariables>;
+export const ActivityRollupsDocument = new TypedDocumentString(`
+    query ActivityRollups($network: Network, $granularity: Granularity, $startTime: String!, $endTime: String!, $limit: Int) {
+  activityRollups(
+    network: $network
+    granularity: $granularity
+    startTime: $startTime
+    endTime: $endTime
+    limit: $limit
+  ) {
+    bucketStart
+    granularity
+    network
+    transactionCount
+    operationCount
+    activeAccounts
+    totalVolume
+  }
+}
+    `) as unknown as TypedDocumentString<ActivityRollupsQuery, ActivityRollupsQueryVariables>;
+export const TopAccountsDocument = new TypedDocumentString(`
+    query TopAccounts($network: Network, $window: TopAccountsWindow, $limit: Int) {
+  topAccounts(
+    network: $network
+    window: $window
+    limit: $limit
+  ) {
+    account
+    operationCount
+    tradeCount
+    totalVolume
+    score
+  }
+}
+    `) as unknown as TypedDocumentString<TopAccountsQuery, TopAccountsQueryVariables>;
 export const OperationsDocument = new TypedDocumentString(`
     query Operations($network: Network, $account: String, $type: OperationType, $asset: String, $limit: Int, $cursor: String, $direction: PaginationDirection, $order: LedgerOrder, $includeTotalCount: Boolean) {
   operations(

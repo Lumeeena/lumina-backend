@@ -29,8 +29,11 @@ Pin the client to the version of the server you talk to.
 
 The package exports a typed document for each common query: `Transactions`,
 `Transaction`, `SearchTransactions`, `Account`, `AccountBalanceHistory`,
-`AccountSigners`, `Operations`, `Ledgers`, `Ledger`, `LatestLedger`,
-`IndexerStatus`, `ContractEvents`, `Trades`, `Assets` and `AssetDetail`. Their
+`AccountSigners`, `Accounts`, `AccountLifecycle`, `Operations`, `Ledgers`,
+`Ledger`, `LatestLedger`, `IndexerStatus`, `ContractEvents`, `Effects`,
+`ClaimableBalances`, `CustomEvents`, `ContractStorageEntries`,
+`ContractStorageKeyHistory`, `Contracts`, `Contract`, `NetworkStats`,
+`ActivityRollups`, `TopAccounts`, `Trades`, `Assets` and `AssetDetail`. Their
 sources are in [`client/src/operations`](../client/src/operations).
 
 ```ts

@@ -55,6 +55,7 @@ This document is the authoritative data dictionary for the Lumina PostgreSQL dat
 27. [trades](#27-trades)
 28. [account_signers](#28-account_signers)
 29. [activity_rollups](#29-activity_rollups)
+30. [token_transfers](#30-token_transfers)
 
 ---
 
@@ -562,3 +563,23 @@ Per-network transaction, operation and payment-volume totals per UTC hour and pe
 | `active_accounts` | `INTEGER` | No | `0` | Integer count | Derived (`COUNT(DISTINCT transactions.source_account)`) | Distinct transaction source accounts in the bucket; exact, not a sum of per-ledger counts. |
 | `total_volume` | `NUMERIC` | No | `0` | Asset units, all assets summed | Derived (`operations.details->>'amount'`) | Sum of `amount` over `payment`, `path_payment_strict_receive` and `path_payment_strict_send` operations. Assets are not converted, so this is a raw activity measure, not a value. |
 | `updated_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Wall-clock time the bucket was last recomputed. |
+
+---
+
+### 30. `token_transfers`
+Decoded SEP-41 token movements (transfer, mint, burn and clawback) from Soroban contract events (#589). Created by migration `20261222120000_token_transfers`. Rows are keyed by the source event id and network so re-indexing is idempotent.
+
+| Column | Type | Nullable | Default | Units / Format | Source | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `event_id` | `TEXT` | No (PK) | None | Event ID string | `contract_events.id` | Source Soroban event identifier. |
+| `contract_id` | `TEXT` | No | None | Contract address (`C...`) | Soroban RPC | Token contract that emitted the event. |
+| `ledger` | `BIGINT` | No | None | Ledger sequence | Soroban RPC | Ledger sequence containing the event. |
+| `created_at` | `TIMESTAMPTZ` | No | None | ISO 8601 UTC | Soroban RPC | Ledger close timestamp. |
+| `paging_token` | `TEXT` | No | None | Paging token | Soroban RPC | Event paging token. |
+| `transaction_hash` | `TEXT` | Yes | None | 64-char hex | Soroban RPC | Transaction that emitted the event, when known. |
+| `event_type` | `TEXT` | No | None | `'transfer'`, `'mint'`, `'burn'` or `'clawback'` | SEP-41 event topic | Decoded token movement type. |
+| `from_address` | `TEXT` | Yes | None | Stellar address (`G...` or `C...`) | SEP-41 event topic | Sender or account debited; null for a mint. |
+| `to_address` | `TEXT` | Yes | None | Stellar address (`G...` or `C...`) | SEP-41 event topic | Recipient or account credited; null for a burn or clawback. |
+| `amount` | `NUMERIC` | No | None | Token base units (integer) | SEP-41 event value | Movement amount as an exact integer. |
+| `network` | `TEXT` | No (PK) | `'mainnet'` | Text name | Internal | Network identifier. |
+| `indexed_at` | `TIMESTAMPTZ` | No | `NOW()` | ISO 8601 UTC | Internal | Ingestion timestamp. |
