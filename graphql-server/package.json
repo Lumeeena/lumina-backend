@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Apollo GraphQL server exposing indexed Stellar network data",
   "main": "dist/index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "ts-node src/index.ts",
     "lint": "eslint src ../shared/src --ext .ts",
@@ -26,7 +29,8 @@
   },
   "dependencies": {
     "@lumina/shared": "file:../shared",
-    "@apollo/server": "^4.0.0",
+    "@apollo/server": "^5.5.5",
+    "@as-integrations/express4": "^1.1.2",
     "@aws-sdk/client-s3": "^3.1140.0",
     "@aws-sdk/lib-storage": "^3.1140.0",
     "@graphql-tools/schema": "^10.1.1",
@@ -46,7 +50,7 @@
     "dataloader": "^2.0.0",
     "decimal.js": "^10.6.0",
     "express": "^4.21.2",
-    "graphql": "^16.0.0",
+    "graphql": "^16.11.0",
     "graphql-subscriptions": "^2.0.0",
     "graphql-tag": "^2.0.0",
     "graphql-ws": "^5.16.2",
