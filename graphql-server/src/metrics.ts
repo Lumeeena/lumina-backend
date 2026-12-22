@@ -244,3 +244,39 @@ export function metricsContentType(): string {
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
 }
+
+/**
+ * Webhook delivery attempts by recorded outcome (#578).
+ *
+ * The `outcome` label mirrors webhook_deliveries.status — `delivered`,
+ * `failed`, or `dead_lettered` — so the database's truth and the Prometheus
+ * series stay one-to-one and a dead-letter spike is a graph line.
+ */
+export const webhookDeliveryAttempts = new Counter({
+  name: 'lumina_graphql_webhook_delivery_attempts_total',
+  help: 'Webhook delivery attempts recorded in webhook_deliveries, by outcome.',
+  labelNames: ['outcome'] as const,
+  registers: [registry],
+});
+/**
+ * Final webhook delivery outcomes (#578): exactly one increment per dispatched
+ * event per webhook, counted when the retry loop settles on delivered,
+ * dead_lettered, or the pre-flight URL validation failure path.
+ */
+export const webhookDeliveryOutcomes = new Counter({
+  name: 'lumina_graphql_webhook_deliveries_total',
+  help: 'Final webhook delivery outcomes per dispatched event.',
+  labelNames: ['outcome'] as const,
+  registers: [registry],
+});
+/**
+ * Latency of one full webhook delivery attempt, including retries when they
+ * occur (#578). Buckets cover local hooks (tens of ms) through slow receivers
+ * that exhaust the retry budget (tens of seconds).
+ */
+export const webhookDeliveryDuration = new Histogram({
+  name: 'lumina_graphql_webhook_delivery_duration_seconds',
+  help: 'Webhook delivery latency including retries.',
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30],
+  registers: [registry],
+});

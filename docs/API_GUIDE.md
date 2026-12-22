@@ -1559,3 +1559,177 @@ funding other addresses or receiving another account's merge are not the queried
 address's own lifecycle. Existing `operations(account:)` keeps its submitting
 account semantics. Empty results mean no matching indexed history. Existing
 JSONB rows are decoded at read time, so no migration or reindex is required.
+
+## Market Data Queries
+
+The market queries read indexed offers, trades and liquidity pools, so every
+example below is runnable against a deployment that has ingested those tables.
+All five share the network-argument conventions of the rest of this guide:
+omit `network` to read the primary network, and pass `Network.TESTNET` for the
+test network.
+
+### orderBook — current aggregated book for a pair
+
+`orderBook` aggregates indexed offers into price levels, bids and asks sorted
+best-first, and is a snapshot of the latest indexed ledger rather than live
+network state. `depth` bounds levels per side (default 100, maximum 1000).
+
+```graphql
+query Book {
+  orderBook(network: TESTNET, baseAsset: "XLM", counterAsset: "USDC:GA5Z...KZVN", depth: 20) {
+    bids { price amount offerCount }
+    asks { price amount offerCount }
+    indexedAt
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "orderBook": {
+      "bids": [{ "price": "0.0931", "amount": "15250.0000000", "offerCount": 3 }],
+      "asks": [{ "price": "0.0934", "amount": "9800.0000000", "offerCount": 2 }],
+      "indexedAt": "2027-01-04T12:00:05Z"
+    }
+  }
+}
+```
+
+### priceHistory — OHLC candles for a pair
+
+`priceHistory` returns `[PriceCandle!]!` buckets between `from` and `to`
+(defaults: the 30 days ending now). `bucketSeconds` ranges from 60 to 86400;
+buckets with no trades are present with null OHLC fields so gaps are
+distinguishable from missing data.
+
+```graphql
+query Candles($from: String!) {
+  priceHistory(
+    network: TESTNET
+    baseAsset: "XLM"
+    counterAsset: "USDC:GA5Z...KZVN"
+    from: $from
+    bucketSeconds: 3600
+  ) {
+    time open high low close volume
+  }
+}
+```
+
+Variables:
+
+```json
+{ "from": "2027-01-01T00:00:00Z" }
+```
+
+Sample response:
+
+```json
+{
+  "data": {
+    "priceHistory": [
+      { "time": "2027-01-01T00:00:00Z", "open": "0.0930", "high": "0.0936", "low": "0.0929", "close": "0.0933", "volume": "41210.0000000" },
+      { "time": "2027-01-01T01:00:00Z", "open": null, "high": null, "low": null, "close": null, "volume": "0" }
+    ]
+  }
+}
+```
+
+### liquidityPools — browse pools by reserve size
+
+`liquidityPools` pages by reserve size using the shared `PageInfo` cursor
+contract; `limit` defaults to 20 and is capped at 100. `includeTotalCount`
+opt-in adds the matching count.
+
+```graphql
+query Pools($cursor: String) {
+  liquidityPools(network: TESTNET, limit: 10, cursor: $cursor, includeTotalCount: true) {
+    items { id assetA assetB fee reserveA reserveB totalShares }
+    pageInfo { hasNextPage cursor totalCount }
+  }
+}
+```
+
+Sample response:
+
+```json
+{
+  "data": {
+    "liquidityPools": {
+      "items": [
+        {
+          "id": "pool-123",
+          "assetA": "XLM",
+          "assetB": "USDC:GA5Z...KZVN",
+          "fee": 30,
+          "reserveA": "1250000.0000000",
+          "reserveB": "116800.0000000",
+          "totalShares": "382910.4419000"
+        }
+      ],
+      "pageInfo": { "hasNextPage": true, "cursor": "eyJ...", "totalCount": 57 }
+    }
+  }
+}
+```
+
+### liquidityPool — one pool by id
+
+`liquidityPool` returns `LiquidityPool` or `null` for an unknown id.
+
+```graphql
+query Pool($id: String!) {
+  liquidityPool(network: TESTNET, poolId: $id) {
+    id assetA assetB fee reserveA reserveB totalShares
+  }
+}
+```
+
+Variables: `{ "id": "pool-123" }`. The response shape matches an `items[]`
+entry above under `data.liquidityPool`.
+
+### accountLiquidityPools — pools one account participates in
+
+`accountLiquidityPools` returns pools where `account` holds shares, and each
+item additionally carries `shareAmount` for that account. It pages by reserve
+size with the same cursor contract; `limit` is capped at 100.
+
+```graphql
+query AccountPools($account: String!, $cursor: String) {
+  accountLiquidityPools(network: TESTNET, account: $account, limit: 10, cursor: $cursor) {
+    items { id assetA assetB fee reserveA reserveB totalShares shareAmount }
+    pageInfo { hasNextPage cursor }
+  }
+}
+```
+
+Variables:
+
+```json
+{ "account": "GBUK...AYVVL" }
+```
+
+Sample response:
+
+```json
+{
+  "data": {
+    "accountLiquidityPools": {
+      "items": [
+        {
+          "id": "pool-123",
+          "assetA": "XLM",
+          "assetB": "USDC:GA5Z...KZVN",
+          "fee": 30,
+          "reserveA": "1250000.0000000",
+          "reserveB": "116800.0000000",
+          "totalShares": "382910.4419000",
+          "shareAmount": "4102.2200000"
+        }
+      ],
+      "pageInfo": { "hasNextPage": false }
+    }
+  }
+}
+```

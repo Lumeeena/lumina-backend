@@ -341,3 +341,12 @@ jobs:
           name: chaos-report
           path: test/.artifacts/chaos/
           if-no-files-found: ignore
+
+  openapi:
+    name: Validate REST OpenAPI description
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # #581: keep docs/openapi.yaml valid and route-accurate in CI.
+      - name: Lint the OpenAPI description
+        run: npx --yes @redocly/cli@1.34.2 lint docs/openapi.yaml

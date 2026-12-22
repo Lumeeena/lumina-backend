@@ -53,7 +53,7 @@ function windows(overrides: Partial<RetentionWindows> = {}): RetentionWindows {
 test('every table defaults to an unlimited window', () => {
   const defaults = unlimitedRetentionWindows();
   assert.deepEqual(Object.keys(defaults).sort(), [
-    'account_state_history', 'contract_events', 'custom_events', 'effects', 'ledgers', 'operations', 'transactions',
+    'account_state_history', 'contract_events', 'custom_events', 'effects', 'ledgers', 'operations', 'transactions', 'webhook_deliveries',
   ]);
   for (const days of Object.values(defaults)) assert.equal(days, 0);
   // "Default to unlimited" is an acceptance criterion, so it is asserted
@@ -240,4 +240,27 @@ test('the pool client is released even when a prune statement fails', async () =
   // Leaking the client would shrink the pool a little more on every round
   // until indexing had nothing to run on.
   assert.equal(released, true);
+});
+
+// ── webhook_deliveries retention (#579) ───────────────────────────────────────
+test('webhook_deliveries is pruned on its own delivered_at window', async () => {
+  const { client, queries } = fakeClient({ deleteCounts: [5] });
+  const report = await pruneExpiredData(fakePool(client), windows({ webhook_deliveries: 30 }), {
+    now: new Date('2027-01-01T00:00:00Z'),
+    batchSize: 100,
+  });
+  const deliveryDelete = queries.find((q) => q.sql.includes('DELETE FROM webhook_deliveries'));
+  assert.ok(deliveryDelete, 'webhook_deliveries DELETE was issued');
+  assert.match(deliveryDelete.sql, /delivered_at/, 'cutoff applies to the chain-time delivered_at column');
+  const entry = report.find((r) => r.table === 'webhook_deliveries');
+  assert.ok(entry);
+  assert.equal(entry.rowsPruned, 5);
+  assert.equal(entry.days, 30);
+  // A recent-only table contributes no DELETE, so recent rows stay untouched.
+  const { queries: quiet } = fakeClient({ deleteCounts: [] });
+  await pruneExpiredData(fakePool(quiet.client), windows({ webhook_deliveries: 0 }), {
+    now: new Date('2027-01-01T00:00:00Z'),
+    batchSize: 100,
+  });
+  assert.equal(quiet.filter((q) => q.sql.includes('DELETE FROM webhook_deliveries')).length, 0);
 });

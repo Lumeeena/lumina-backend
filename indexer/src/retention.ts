@@ -122,7 +122,8 @@ export type RetentionTable =
   | 'custom_events'
   | 'ledgers'
   | 'account_state_history'
-  | 'effects';
+  | 'effects'
+  | 'webhook_deliveries';
 
 /** How to prune one table: its name and the chain-time column the cutoff applies to. */
 export interface RetentionSpec {
@@ -147,6 +148,10 @@ export const RETENTION_SPECS: readonly RetentionSpec[] = [
   // No foreign keys reference or leave it, so its place in the order is free.
   // Wall-clock: see the module comment on chain time.
   { table: 'account_state_history', timeColumn: 'recorded_at' },
+  // #579: webhook delivery history is a log like the rest — pruning it never
+  // touches current state (webhook_registrations stays excluded) and it owns
+  // no foreign keys, so its position in prune order is free.
+  { table: 'webhook_deliveries', timeColumn: 'delivered_at' },
 ];
 
 /** Prunable table names, in prune order (derived from `RETENTION_SPECS`). */
@@ -190,6 +195,7 @@ export function unlimitedRetentionWindows(): RetentionWindows {
     effects: 0,
     ledgers: 0,
     account_state_history: 0,
+    webhook_deliveries: 0,
   };
 }
 

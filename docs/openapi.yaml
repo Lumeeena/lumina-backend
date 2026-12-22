@@ -1,0 +1,292 @@
+openapi: 3.1.0
+info:
+  title: Lumina REST API
+  version: 1.0.0
+  description: >
+    Plain HTTP endpoints that sit alongside the GraphQL API: persisted webhook
+    management, table export, and process health/telemetry. All /webhooks and
+    /export routes require an API key in the configured header (x-api-key by
+    default); /health, /live and /metrics are unauthenticated.
+servers:
+  - url: /
+    description: Current deployment
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: x-api-key
+  schemas:
+    WebhookEventType:
+      type: object
+      required: [type, description]
+      properties:
+        type: { type: string }
+        description: { type: string }
+    Webhook:
+      type: object
+      required: [id, apiKeyId, network, url, filter, active, createdAt, failureCount]
+      properties:
+        id: { type: string, format: uuid }
+        apiKeyId: { type: integer }
+        network: { type: string }
+        url: { type: string, format: uri }
+        filter:
+          type: object
+          properties:
+            eventTypes: { type: array, items: { type: string } }
+            accounts: { type: array, items: { type: string } }
+            assets: { type: array, items: { type: string } }
+        active: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        lastDeliveryAt: { type: [string, 'null'], format: date-time }
+        failureCount: { type: integer }
+    WebhookWithSecret:
+      allOf:
+        - $ref: '#/components/schemas/Webhook'
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string }
+    Delivery:
+      type: object
+      properties:
+        id: { type: integer }
+        webhookId: { type: string }
+        eventType: { type: string }
+        attempt: { type: integer }
+        status: { type: string, enum: [delivered, failed, dead_lettered] }
+        httpStatus: { type: [integer, 'null'] }
+        error: { type: [string, 'null'] }
+        deliveredAt: { type: string, format: date-time }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+security:
+  - ApiKeyAuth: []
+paths:
+  /webhooks:
+    get:
+      summary: List the caller's webhook registrations
+      responses:
+        '200':
+          description: Registrations owned by the authenticated API key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks:
+                    type: array
+                    items: { $ref: '#/components/schemas/Webhook' }
+    post:
+      summary: Register a webhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, format: uri }
+                secret: { type: string }
+                network: { type: string }
+                filter:
+                  type: object
+                  properties:
+                    eventTypes: { type: array, items: { type: string } }
+                    accounts: { type: array, items: { type: string } }
+                    assets: { type: array, items: { type: string } }
+      responses:
+        '201':
+          description: Created; the plaintext secret is returned exactly once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: '#/components/schemas/WebhookWithSecret' }
+        '400': { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /webhooks/event-types:
+    get:
+      summary: Event types the dispatcher can emit
+      responses:
+        '200':
+          description: Emittable types with descriptions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventTypes]
+                properties:
+                  eventTypes:
+                    type: array
+                    items: { $ref: '#/components/schemas/WebhookEventType' }
+  /webhooks/{id}:
+    patch:
+      summary: Pause/resume a webhook and edit its filter
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                url: { type: string }
+                active: { type: boolean }
+                filter:
+                  type: object
+                  properties:
+                    eventTypes: { type: array, items: { type: string } }
+                    accounts: { type: array, items: { type: string } }
+                    assets: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: Updated registration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: '#/components/schemas/Webhook' }
+        '400': { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Unknown id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+    delete:
+      summary: Delete a webhook registration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '404': { description: Unknown id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /webhooks/{id}/test:
+    post:
+      summary: Send a signed test delivery
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Test outcome and the receiver's HTTP status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  test:
+                    type: object
+                    properties:
+                      outcome: { type: string, enum: [delivered, failed, dead_lettered] }
+                      httpStatus: { type: [integer, 'null'] }
+        '404': { description: Unknown id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /webhooks/{id}/rotate:
+    post:
+      summary: Rotate the signing secret
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: New secret returned exactly once
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  webhook: { $ref: '#/components/schemas/Webhook' }
+                  secret: { type: string }
+        '404': { description: Unknown id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /webhooks/deliveries:
+    get:
+      summary: Delivery log across the caller's webhooks
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 200 }
+      responses:
+        '200':
+          description: Recent deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveries:
+                    type: array
+                    items: { $ref: '#/components/schemas/Delivery' }
+  /webhooks/{id}/deliveries:
+    get:
+      summary: Delivery log for one webhook
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 200 }
+      responses:
+        '200':
+          description: Recent deliveries for that webhook
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveries:
+                    type: array
+                    items: { $ref: '#/components/schemas/Delivery' }
+  /export/{table}:
+    get:
+      summary: Export an indexed table as CSV/JSON
+      parameters:
+        - name: table
+          in: path
+          required: true
+          schema: { type: string }
+        - name: format
+          in: query
+          schema: { type: string, enum: [csv, json], default: csv }
+      responses:
+        '200':
+          description: Exported rows
+          content:
+            text/csv: { schema: { type: string } }
+            application/json: { schema: { type: array, items: { type: object } } }
+        '404': { description: Unknown table, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /health:
+    get:
+      summary: Readiness report
+      security: []
+      responses:
+        '200': { description: Healthy }
+        '503': { description: Degraded }
+  /live:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        '200': { description: Alive }
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      security: []
+      responses:
+        '200':
+          description: Metrics exposition
+          content:
+            text/plain: { schema: { type: string } }

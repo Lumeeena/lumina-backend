@@ -40,6 +40,11 @@ import type { Router } from 'express';
 import express from 'express';
 import type { Pool } from 'pg';
 import { callerFromLocals } from './auth';
+import {
+  webhookDeliveryAttempts,
+  webhookDeliveryDuration,
+  webhookDeliveryOutcomes,
+} from './metrics';
 import { subsystem } from './logger';
 
 const log = subsystem('webhooks');
@@ -428,6 +433,8 @@ async function recordDeliveryAttempt(
     error: string | null;
   }
 ): Promise<void> {
+  // #578: every recorded attempt is a series point, matching the DB row's status.
+  webhookDeliveryAttempts.inc({ outcome: row.status });
   await pool.query(
     `INSERT INTO webhook_deliveries (webhook_id, api_key_id, event_type, payload, attempt, status, http_status, error)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)`,
@@ -514,6 +521,7 @@ export async function deliverToWebhook(
            WHERE id = $1`,
           [row.id]
         );
+        finish('delivered');
         return 'delivered';
       }
 
@@ -570,6 +578,7 @@ export async function deliverToWebhook(
   if (disable) {
     log.error({ id: row.id, failureCount: nextFailures }, 'webhook disabled after repeated failures');
   }
+  finish('dead_lettered');
   return 'dead_lettered';
 }
 
