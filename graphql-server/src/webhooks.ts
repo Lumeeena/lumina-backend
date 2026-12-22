@@ -114,6 +114,17 @@ interface WebhookDeliveryRow {
 }
 
 export const DEFAULT_MAX_RETRIES = 5;
+export const DEFAULT_MAX_WEBHOOKS_PER_API_KEY = 25;
+
+function resolveMaxWebhooksPerApiKey(raw?: number): number {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.floor(raw);
+  const env = process.env['MAX_WEBHOOKS_PER_API_KEY'];
+  if (env) {
+    const parsed = Number.parseInt(env, 10);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return DEFAULT_MAX_WEBHOOKS_PER_API_KEY;
+}
 export const DEFAULT_RETRY_BASE_MS = 1000;
 export const DEAD_LETTER_THRESHOLD = 3;
 
@@ -331,8 +342,27 @@ export async function registerWebhook(
     network?: string;
     filter?: WebhookFilter;
   },
-  deps: { lookup?: DnsLookupFn; encryptionKey?: string } = {}
+  deps: { lookup?: DnsLookupFn; encryptionKey?: string; maxWebhooksPerApiKey?: number } = {}
 ): Promise<CreatedWebhookRegistration> {
+  const maxWebhooksPerApiKey = resolveMaxWebhooksPerApiKey(deps.maxWebhooksPerApiKey);
+  const { rows: countRows } = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM webhook_registrations WHERE api_key_id = $1`,
+    [input.apiKeyId]
+  );
+  const rawCount = (countRows[0] as Record<string, unknown> | undefined)?.count;
+  const currentCount =
+    typeof rawCount === 'number'
+      ? rawCount
+      : typeof rawCount === 'string'
+        ? Number.parseInt(rawCount, 10)
+        : countRows.length;
+  if (currentCount >= maxWebhooksPerApiKey) {
+    throw new WebhookValidationError(
+      `Webhook limit reached for this API key (max ${maxWebhooksPerApiKey}). Delete an existing webhook before registering a new one.`,
+      409
+    );
+  }
+
   const validatedUrl = await validateWebhookUrl(input.url, deps.lookup);
   const plaintextSecret = input.secret?.trim() || randomBytes(32).toString('hex');
   const secretCiphertext = encryptWebhookSecret(plaintextSecret, deps.encryptionKey);
