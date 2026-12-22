@@ -432,6 +432,7 @@ CREATE TABLE IF NOT EXISTS assets (
     issuer_metadata_error TEXT,
     is_lookalike        BOOLEAN DEFAULT FALSE,
     lookalike_reason    TEXT,
+    contract_id         TEXT,
     PRIMARY KEY (asset_code, asset_issuer, network),
     CONSTRAINT assets_asset_code_check          CHECK (asset_code <> ''),
     CONSTRAINT assets_asset_issuer_check        CHECK (asset_issuer <> ''),
@@ -449,6 +450,13 @@ CREATE TABLE IF NOT EXISTS assets (
 -- query that reads it.
 CREATE INDEX IF NOT EXISTS idx_assets_network_holders
     ON assets (network, holder_count DESC, asset_code, asset_issuer);
+
+-- Contract id lookup: correlate token_transfers / contract_events rows with
+-- a classic asset. Sparse (WHERE contract_id IS NOT NULL) so it covers only
+-- rows that have been populated.
+CREATE INDEX IF NOT EXISTS idx_assets_contract_id
+    ON assets (contract_id, network)
+    WHERE contract_id IS NOT NULL;
 
 -- ─── Asset Volume Buckets (Asset Analytics) ───────────────────────────────────
 

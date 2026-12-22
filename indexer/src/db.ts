@@ -14,6 +14,7 @@ import { claimableBalanceId } from './claimableBalanceId';
 import { refreshActivityRollupsForTimestamp } from './activityRollups';
 import { StrKey, xdr } from '@stellar/stellar-sdk';
 import { getLookalikeReason } from './assetIssuer';
+import { deriveClassicAssetContractId } from './classicAssetContractId';
 
 /**
  * Postgres SQLSTATE for a CHECK constraint violation.
@@ -503,7 +504,8 @@ export async function indexLedger(
   operations: HorizonOperation[],
   effects: HorizonEffect[],
   accountAddresses: string[] = [],
-  liquidityPoolStates: Record<string, { fee_bp: number; reserves: Array<{ asset: string; amount: string }>; total_shares: string }> = {}
+  liquidityPoolStates: Record<string, { fee_bp: number; reserves: Array<{ asset: string; amount: string }>; total_shares: string }> = {},
+  networkPassphrase = ''
 ): Promise<void> {
   // A created claimable balance's id is derived from its transaction.
   const transactionsByHash = new Map(transactions.map(tx => [tx.hash, tx]));
@@ -609,7 +611,7 @@ export async function indexLedger(
         // Process asset-related operations for trustlines, assets, and volume tracking
         await client.query('SAVEPOINT operation_processing');
         try {
-          await processAssetOperation(client, network, ledger.sequence, op);
+          await processAssetOperation(client, network, ledger.sequence, op, networkPassphrase);
 
         // Process liquidity pools, claimable balances, path payments, and set_options operations
         await processLiquidityPoolOperation(client, network, ledger.sequence, op, liquidityPoolStates[(op.liquidity_pool_id as string) ?? '']);
@@ -1380,7 +1382,8 @@ export async function upsertTrustline(
   network: string,
   ledger: number,
   operation: HorizonOperation,
-  createdAt: string
+  createdAt: string,
+  networkPassphrase = ''
 ): Promise<void> {
   const assetCode = (operation as { asset_code?: string }).asset_code;
   const assetIssuer = (operation as { asset_issuer?: string }).asset_issuer;
@@ -1434,13 +1437,15 @@ export async function upsertTrustline(
 
     // Ensure asset exists and increment holder count if new trustline
     await client.query(
-      `INSERT INTO assets (asset_code, asset_issuer, holder_count, first_seen_ledger, last_activity_ledger, network)
-       VALUES ($1, $2, $3, $4, $4, $5)
+      `INSERT INTO assets (asset_code, asset_issuer, holder_count, first_seen_ledger, last_activity_ledger, network, contract_id)
+       VALUES ($1, $2, $3, $4, $4, $5, $6)
        ON CONFLICT (asset_code, asset_issuer, network) DO UPDATE
          SET holder_count = assets.holder_count + $3,
              last_activity_ledger = EXCLUDED.last_activity_ledger,
+             contract_id = COALESCE(assets.contract_id, EXCLUDED.contract_id),
              updated_at = NOW()`,
-      [assetCode, assetIssuer, isInsert ? 1 : 0, ledger, network]
+      [assetCode, assetIssuer, isInsert ? 1 : 0, ledger, network,
+        networkPassphrase ? deriveClassicAssetContractId(assetCode, assetIssuer, networkPassphrase) : null]
     );
     const lookalikeReason = getLookalikeReason(assetCode, assetIssuer, network);
     if (lookalikeReason) {
@@ -1465,7 +1470,8 @@ export async function updateTrustlineBalance(
   assetCode: string,
   assetIssuer: string,
   balanceChange: string,
-  createdAt: string
+  createdAt: string,
+  networkPassphrase = ''
 ): Promise<void> {
   // Get current balance or create trustline if it doesn't exist
   const result = await client.query(
@@ -1487,12 +1493,14 @@ export async function updateTrustlineBalance(
 
   // Ensure asset exists
   await client.query(
-    `INSERT INTO assets (asset_code, asset_issuer, holder_count, first_seen_ledger, last_activity_ledger, network)
-     VALUES ($1, $2, 0, $3, $3, $4)
+    `INSERT INTO assets (asset_code, asset_issuer, holder_count, first_seen_ledger, last_activity_ledger, network, contract_id)
+     VALUES ($1, $2, 0, $3, $3, $4, $5)
      ON CONFLICT (asset_code, asset_issuer, network) DO UPDATE
        SET last_activity_ledger = EXCLUDED.last_activity_ledger,
+           contract_id = COALESCE(assets.contract_id, EXCLUDED.contract_id),
            updated_at = NOW()`,
-    [assetCode, assetIssuer, ledger, network]
+    [assetCode, assetIssuer, ledger, network,
+      networkPassphrase ? deriveClassicAssetContractId(assetCode, assetIssuer, networkPassphrase) : null]
   );
 
   const lookalikeReason = getLookalikeReason(assetCode, assetIssuer, network);
@@ -1592,7 +1600,8 @@ export async function processAssetOperation(
   client: PoolClient,
   network: string,
   ledger: number,
-  operation: HorizonOperation
+  operation: HorizonOperation,
+  networkPassphrase = ''
 ): Promise<void> {
   const opType = operation.type;
   const createdAt = operation.created_at;
@@ -1603,7 +1612,7 @@ export async function processAssetOperation(
 
   // Handle change_trust operations
   if (opType === 'change_trust') {
-    await upsertTrustline(client, network, ledger, operation, createdAt);
+    await upsertTrustline(client, network, ledger, operation, createdAt, networkPassphrase);
     return;
   }
 
@@ -1638,9 +1647,9 @@ export async function processAssetOperation(
     // Update balances for both sender and receiver
     if (from && to) {
       // Deduct from sender
-      await updateTrustlineBalance(client, network, ledger, from, assetCode, assetIssuer, `-${amount}`, createdAt);
+      await updateTrustlineBalance(client, network, ledger, from, assetCode, assetIssuer, `-${amount}`, createdAt, networkPassphrase);
       // Add to receiver
-      await updateTrustlineBalance(client, network, ledger, to, assetCode, assetIssuer, amount, createdAt);
+      await updateTrustlineBalance(client, network, ledger, to, assetCode, assetIssuer, amount, createdAt, networkPassphrase);
     }
   }
 }

@@ -34,6 +34,10 @@ const LEGACY_MIGRATIONS = [
   '017_signers_sponsorship_contracts_rollups', '018_dead_letters_and_cursors',
   '019_operations_index_review', '020_claimable_balances_listing', '020_effects',
   '021_ledger_audit_window_index',
+  '022_asset_lookalike_reason', '022_webhooks',
+  '023_remove_placeholder_contract_interfaces',
+  '024_operation_effect_idempotency',
+  '025_soroban_ttl_unknown_expiry', '025_sponsorship_metadata_and_trustline_cleanup',
 ];
 
 function assertMigrationPrefixPolicy(versions: string[]): void {
@@ -56,7 +60,13 @@ function assertMigrationPrefixPolicy(versions: string[]): void {
 
 test('loads migrations in order and expands initial schema include', () => {
   const migrations = loadMigrations(MIGRATIONS_DIR);
-  assert.deepEqual(migrations.map(migration => migration.version), LEGACY_MIGRATIONS);
+  assert.deepEqual(migrations.map(migration => migration.version), [
+    ...LEGACY_MIGRATIONS,
+    '20261219013000_review_table_indexes',
+    '20261219120000_sponsorships_trades_index_review',
+    '20261222120000_token_transfers',
+    '20270101000000_asset_contract_id',
+  ]);
   assert.match(migrations[0].sql, /CREATE TABLE IF NOT EXISTS ledgers/);
   assert.match(migrations[0].sql, /PRIMARY KEY \(id, network\)/);
   assert.doesNotMatch(migrations[0].sql, /^\\ir/m);
@@ -75,6 +85,11 @@ test('loads migrations in order and expands initial schema include', () => {
   assert.ok(idempotency);
   assert.match(idempotency?.sql ?? '', /processed_operation_handlers/);
   assert.match(idempotency?.sql ?? '', /dead_letter_operations/);
+
+  const assetContractId = migrations.find(migration => migration.version === '20270101000000_asset_contract_id');
+  assert.ok(assetContractId, 'asset_contract_id migration is present');
+  assert.match(assetContractId?.sql ?? '', /ADD COLUMN IF NOT EXISTS contract_id/);
+  assert.match(assetContractId?.sql ?? '', /idx_assets_contract_id/);
 });
 
 test('new migrations use unique UTC timestamp prefixes; legacy collisions stay grandfathered', () => {
@@ -201,6 +216,7 @@ test('loadDownMigrations loads all down migration scripts', () => {
   assert.ok(downMigrations.has('013_trades'));
   assert.ok(downMigrations.has('013_trustline_changes'));
   assert.ok(downMigrations.has('015_admin_operations'));
+  assert.ok(downMigrations.has('20270101000000_asset_contract_id'));
 
   const m002Down = downMigrations.get('002_account_event_columns')!;
   assert.match(m002Down.sql, /ALTER TABLE accounts DROP COLUMN IF EXISTS num_sponsored/);
@@ -220,6 +236,7 @@ test('isMigrationIrreversible identifies irreversible migrations', () => {
   assert.equal(isMigrationIrreversible('002_account_event_columns'), false);
   assert.equal(isMigrationIrreversible('012_asset_volume_buckets'), false);
   assert.equal(isMigrationIrreversible('022_asset_lookalike_reason'), false);
+  assert.equal(isMigrationIrreversible('20270101000000_asset_contract_id'), false);
 });
 
 test('rollbackMigration rejects irreversible migrations', async () => {
