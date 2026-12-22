@@ -175,6 +175,22 @@
     "sql": "SELECT COUNT(*)::bigint AS count FROM ledgers WHERE network = $1",
     "paramCount": 1
   },
+  "getTokenTransfers_byAccount": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND (from_address = $2 OR to_address = $2) ORDER BY ledger DESC, event_id DESC LIMIT $3",
+    "paramCount": 3
+  },
+  "getTokenTransfers_byContract": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND contract_id = $2 ORDER BY ledger DESC, event_id DESC LIMIT $3",
+    "paramCount": 3
+  },
+  "getTokenTransfers_default": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 ORDER BY ledger DESC, event_id DESC LIMIT $2",
+    "paramCount": 2
+  },
+  "getTokenTransfers_filters_cursor": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND contract_id = $2 AND (from_address = $3 OR to_address = $3) AND event_type = $4 AND ledger >= $5 AND ledger <= $6 AND (ledger, event_id) < ($7::bigint, $8::text) ORDER BY ledger DESC, event_id DESC LIMIT $9",
+    "paramCount": 9
+  },
   "getTopAccountsByActivity_all": {
     "sql": "WITH account_ops AS ( SELECT o.source_account AS account, COUNT(*) AS operation_count FROM operations o WHERE o.network = $1 GROUP BY o.source_account ), trade_legs AS ( SELECT t.base_account AS account, t.base_amount AS volume FROM trades t WHERE t.network = $1 UNION ALL SELECT t.counter_account AS account, t.counter_amount AS volume FROM trades t WHERE t.network = $1 AND t.counter_account IS NOT NULL ), account_trades AS ( SELECT tl.account, COUNT(*) AS trade_count, COALESCE(SUM(tl.volume), 0) AS total_volume FROM trade_legs tl GROUP BY tl.account ), combined AS ( SELECT COALESCE(ops.account, tr.account) AS account, COALESCE(ops.operation_count, 0) AS operation_count, COALESCE(tr.trade_count, 0) AS trade_count, COALESCE(tr.total_volume, 0) AS total_volume FROM account_ops ops FULL OUTER JOIN account_trades tr ON ops.account = tr.account ) SELECT account, operation_count, trade_count, total_volume::text AS total_volume, (operation_count + trade_count * 2)::float AS score FROM combined WHERE account IS NOT NULL ORDER BY score DESC, total_volume DESC, account ASC LIMIT $2",
     "paramCount": 2

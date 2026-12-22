@@ -2441,6 +2441,32 @@ extend type Query {
     cursor: String
   ): ClaimableBalancePage!
 
+  # Issue #590
+  """
+  Decoded SEP-41 token movements (transfer, mint, burn and clawback) from
+  indexed Soroban contract events (#589), newest first. Filters combine as
+  AND; `account` matches a movement the address sent or received. Paginates
+  by ledger — see `PageInfo` for the cursor contract.
+  """
+  tokenTransfers(
+    """Network to read; defaults to the primary network configured for this deployment."""
+    network: Network
+    """Only movements emitted by this token contract (`C...`)."""
+    contractId: String
+    """Only movements where this address is the sender or the recipient."""
+    account: String
+    """Only movements of this type."""
+    eventType: TokenTransferType
+    """Only movements at or after this ledger sequence (inclusive)."""
+    fromLedger: Int
+    """Only movements at or before this ledger sequence (inclusive)."""
+    toLedger: Int
+    """Maximum page size is 100. Larger limits are rejected."""
+    limit: Int = 20
+    """Opaque cursor returned by a previous `tokenTransfers` page."""
+    cursor: String
+  ): TokenTransferPage!
+
   """
   Accounts ranked by indexed operation and trade activity over a configurable
   time window, tie-broken by trade volume. Maximum limit is 100.
@@ -2543,4 +2569,54 @@ type ClaimableBalancePage {
   pageInfo: PageInfo!
   """ISO 8601 timestamp against which all `claimableNow` values on this page were evaluated."""
   evaluatedAt: String!
+}
+
+# ─── Token Transfers (#589, #590) ────────────────────────────────────────────
+
+"""Kind of SEP-41 token movement decoded from a contract event."""
+enum TokenTransferType {
+  """Tokens moved from one address to another."""
+  TRANSFER
+  """New tokens created; `from` is null."""
+  MINT
+  """Tokens destroyed; `to` is null."""
+  BURN
+  """Tokens revoked by the issuer; `to` is null."""
+  CLAWBACK
+}
+
+"""One decoded SEP-41 token movement, with token base-unit amounts."""
+type TokenTransfer {
+  """Network this movement belongs to."""
+  network: String!
+  """Source Soroban event id, unique within its network."""
+  eventId: String!
+  """Token contract (`C...`) that emitted the event."""
+  contractId: String!
+  """Ledger the event was emitted in."""
+  ledger: Int!
+  """When that ledger closed (ISO-8601)."""
+  createdAt: String!
+  """Event paging token as Soroban RPC reported it."""
+  pagingToken: String!
+  """Transaction that emitted the event, when known."""
+  transactionHash: String
+  """Movement type: transfer, mint, burn or clawback."""
+  eventType: TokenTransferType!
+  """Sender or debited address; null for a mint."""
+  from: String
+  """Recipient or credited address; null for a burn or clawback."""
+  to: String
+  """Moved amount in token base units, as an exact integer string."""
+  amount: String!
+  """When the indexer stored this row (ISO-8601)."""
+  indexedAt: String!
+}
+
+"""One keyset-paginated page of token movements, newest first."""
+type TokenTransferPage {
+  """The rows on this page."""
+  items: [TokenTransfer!]!
+  """Where to resume; see `PageInfo`."""
+  pageInfo: PageInfo!
 }

@@ -1022,6 +1022,59 @@ query GetAssetDetail($asset: String!) {
 - Zero-balance trustlines are excluded from holders; unauthorized, frozen or clawed-back balances are included; buying/selling liabilities are not subtracted.
 - Volume sums `amount` on operations matching the `operations(asset:)` predicate (payment asset or either side of an offer) bucketed by `created_at`. Operations without a numeric amount count toward `operationCount` but not `volume`, and operations from failed transactions are included.
 
+### Query SEP-41 token transfers
+
+Decoded token movements (transfer, mint, burn and clawback) from indexed
+Soroban contract events (#589), newest first. Filter by token contract, by
+account (sender or recipient), by movement type, and by an inclusive ledger
+range. Filters combine as AND. Paginate with `pageInfo.cursor` — see
+[Pagination](#pagination).
+
+```graphql
+query GetTokenTransfers(
+  $contractId: String
+  $account: String
+  $eventType: TokenTransferType
+  $fromLedger: Int
+  $toLedger: Int
+  $limit: Int
+  $cursor: String
+) {
+  tokenTransfers(
+    contractId: $contractId
+    account: $account
+    eventType: $eventType
+    fromLedger: $fromLedger
+    toLedger: $toLedger
+    limit: $limit
+    cursor: $cursor
+  ) {
+    items {
+      eventId
+      contractId
+      ledger
+      createdAt
+      eventType
+      from
+      to
+      amount
+      transactionHash
+    }
+    pageInfo {
+      hasNextPage
+      cursor
+    }
+  }
+}
+```
+
+- `eventType` is `TRANSFER`, `MINT`, `BURN` or `CLAWBACK`. `from` is null for a
+  mint; `to` is null for a burn or clawback.
+- `amount` is an exact integer string in token base units, never a float.
+- `fromLedger`/`toLedger` are inclusive ledger bounds; a reversed or
+  non-positive range is a `BAD_USER_INPUT` error.
+- Omit all filters to page the network's recent token activity.
+
 ### Query Soroban contract events
 
 ```graphql
