@@ -7,7 +7,7 @@ import type { Pool } from 'pg';
 import { createContext, resolvers } from './resolvers';
 import { encodeCursor, InvalidCursorError } from './pagination';
 import { ERROR_CODES } from './errorCodes';
-import { loadNetworks } from './networks';
+import { resolveNetworks } from './networks';
 
 interface ContractRow {
   network: string;
@@ -137,14 +137,14 @@ describe('Query.contractsPage (#382)', () => {
     await assert.rejects(
       () => resolvers.Query.contractsPage({}, { limit: 2, cursor: 'not-a-cursor' }, ctx),
       (err: unknown) =>
-        err instanceof InvalidCursorError && err.code === ERROR_CODES.INVALID_CURSOR
+        err instanceof InvalidCursorError && err.extensions.code === ERROR_CODES.INVALID_CURSOR
     );
 
     const wrongQueryCursor = encodeCursor('transactions', [500, 'abc']);
     await assert.rejects(
       () => resolvers.Query.contractsPage({}, { limit: 2, cursor: wrongQueryCursor }, ctx),
       (err: unknown) =>
-        err instanceof InvalidCursorError && err.code === ERROR_CODES.INVALID_CURSOR
+        err instanceof InvalidCursorError && err.extensions.code === ERROR_CODES.INVALID_CURSOR
     );
   });
 });
@@ -196,13 +196,13 @@ describe('ContractDeployment network propagation (#383)', () => {
       },
     } as unknown as Pool;
 
-    const multiNetworkRegistry = loadNetworks({
+    const multiNetworkRegistry = resolveNetworks({
       NETWORKS: 'mainnet,testnet',
       MAINNET_HORIZON_URL: 'https://horizon.stellar.org',
       TESTNET_HORIZON_URL: 'https://horizon-testnet.stellar.org',
     });
 
-    const ctx = createContext(pool, { networks: multiNetworkRegistry });
+    const ctx = createContext(pool, { registry: multiNetworkRegistry });
 
     const single = await resolvers.Query.contract(
       {},
