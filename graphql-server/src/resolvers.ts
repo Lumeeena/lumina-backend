@@ -44,6 +44,7 @@ import {
   getNetworkStats,
   getActivityRollups,
   getSharedWasmContracts,
+  getRegistryActivity,
   mapAccount,
   type AccountOrder,
 } from './db';
@@ -1064,6 +1065,7 @@ export const resolvers = {
         wasmHash: row.wasm_hash,
         deployedLedger: row.deployed_ledger,
         deployedAt: row.deployed_at,
+        registration: row.registration ?? null,
       };
     },
     async contracts(
@@ -1081,6 +1083,7 @@ export const resolvers = {
         wasmHash: row.wasm_hash,
         deployedLedger: row.deployed_ledger,
         deployedAt: row.deployed_at,
+        registration: row.registration ?? null,
       }));
     },
     async contractsPage(
@@ -1110,6 +1113,11 @@ export const resolvers = {
           Boolean(args.cursor)
         ),
       };
+    },
+    async registryActivity(_: unknown, args: { network?: string | null; type?: string | null; limit?: number; cursor?: number }, ctx: Context) {
+      const network = networkArgument(args, ctx);
+      const rows = await getRegistryActivity(ctx.pool, network.name, getPageSize(args.limit, 20), args.cursor, args.type);
+      return rows.map(row => ({ ...row, contractId: row.contract_id, transactionHash: row.transaction_hash, details: JSON.stringify(row.details ?? {}) }));
     },
 
     // ─── #228: Network Statistics ────────────────────────────────────────

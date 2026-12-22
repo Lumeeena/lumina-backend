@@ -2224,11 +2224,28 @@ type ContractDeployment {
   deployedLedger: Int!
   """Timestamp of the deployment ledger."""
   deployedAt: String!
+  registration: RegistryRegistration
   """Other contracts sharing the same wasm code."""
   sharedWasmContracts(
     """Maximum contracts to return. Defaults to 10."""
     limit: Int = 10
   ): [ContractDeployment!]
+}
+
+type RegistryRegistration {
+  name: String!
+  categories: [String!]!
+  stake: String!
+  verification: String
+  active: Boolean!
+}
+
+type RegistryActivity {
+  contractId: String!
+  type: String!
+  ledger: Int!
+  transactionHash: String
+  details: String!
 }
 
 """
@@ -2375,6 +2392,8 @@ extend type Query {
     """Opaque cursor from a previous page's `pageInfo`; see `PageInfo`."""
     cursor: String
   ): ContractDeploymentPage!
+
+  registryActivity(network: Network, type: String, limit: Int = 20, cursor: Int): [RegistryActivity!]!
 
   # Issue #228
   """

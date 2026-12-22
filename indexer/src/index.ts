@@ -50,6 +50,7 @@ import {
   getTrackedContractStorageKeys,
   indexLedger,
   insertContractEvents,
+  insertRegistryActivity,
   insertCustomEvents,
   insertTrades,
   loadContractSchemas,
@@ -713,6 +714,11 @@ async function pollContractEvents(loop: NetworkLoop): Promise<void> {
       routine.success({ network: name, events: events.length, fromLedger: loop.eventsCursor }, 'indexing contract events');
       contractEventsIndexed.inc(events.length);
       await insertContractEvents(writePool, name, events);
+      await insertRegistryActivity(writePool, name, events);
+      const lifecycle = new Set(['deactivated', 'deregistered']);
+      loop.discoveredContractIds = loop.discoveredContractIds.filter(id =>
+        !events.some(event => event.contractId === id && lifecycle.has(String(event.topics[0] ?? '').toLowerCase()))
+      );
       await indexCustomEvents(loop, events);
     }
     if (truncated) {

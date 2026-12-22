@@ -284,6 +284,11 @@ export function signPayload(secret: string, payload: string): string {
   return createHmac('sha256', secret).update(payload).digest('hex');
 }
 
+/** Signs the delivery timestamp and body for replay-resistant verification. */
+export function signTimestampedPayload(secret: string, timestamp: string, payload: string): string {
+  return createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
+}
+
 function matchesFilter(filter: WebhookFilter, event: WebhookEvent): boolean {
   if (filter.eventTypes && filter.eventTypes.length > 0) {
     if (!filter.eventTypes.includes(event.type)) return false;
@@ -480,7 +485,9 @@ export async function deliverToWebhook(
   }
 
   const secret = decryptWebhookSecret(row.secret_ciphertext, deps.encryptionKey);
+  const timestamp = Math.floor(event.timestamp.getTime() / 1000).toString();
   const signature = signPayload(secret, payload);
+  const timestampedSignature = signTimestampedPayload(secret, timestamp, payload);
 
   let lastStatus: number | null = null;
   let lastError: string | null = null;
@@ -492,6 +499,8 @@ export async function deliverToWebhook(
         headers: {
           'Content-Type': 'application/json',
           'X-Webhook-Signature': signature,
+          'X-Webhook-Timestamp': timestamp,
+          'X-Webhook-Signature-V2': timestampedSignature,
           'X-Webhook-Event': event.type,
         },
         body: payload,
