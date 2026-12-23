@@ -295,6 +295,8 @@ export interface AssetsQuery {
 /** Indexed issued-asset summary returned by `getAssets` and `getAssetByKey`. */
 export interface Asset {
   code: string;
+  /** SAC contract id when indexed (#592); null for native or unmapped rows. */
+  contractId?: string | null;
   issuer: string;
   holderCount: number;
   firstSeenLedger: number;
@@ -319,6 +321,7 @@ export interface AssetPage {
 
 interface AssetRow {
   asset_code: string;
+  contract_id: string | null;
   asset_issuer: string;
   holder_count: number;
   first_seen_ledger: number;
@@ -359,7 +362,7 @@ export async function getAssetByKey(
   issuer: string
 ): Promise<Asset | null> {
   const { rows } = await pool.query<AssetRow>(
-    `SELECT a.asset_code, a.asset_issuer, a.holder_count, a.first_seen_ledger, a.last_activity_ledger,
+    `SELECT a.asset_code, a.contract_id, a.asset_issuer, a.holder_count, a.first_seen_ledger, a.last_activity_ledger,
             COALESCE(
               (SELECT SUM(volume)::text
                FROM asset_volume_buckets
@@ -384,6 +387,7 @@ export async function getAssetByKey(
   const row = rows[0];
   return {
     code: row.asset_code,
+    contractId: row.contract_id ?? null,
     issuer: row.asset_issuer,
     holderCount: row.holder_count,
     firstSeenLedger: row.first_seen_ledger,
@@ -456,7 +460,7 @@ export async function getAssets(pool: Pool, query: AssetsQuery): Promise<AssetPa
            AND bucket_time >= NOW() - INTERVAL '7 days'
          GROUP BY asset_code, asset_issuer, network
       )
-      SELECT a.asset_code, a.asset_issuer, a.holder_count,
+      SELECT a.asset_code, a.contract_id, a.asset_issuer, a.holder_count,
              a.first_seen_ledger, a.last_activity_ledger,
              COALESCE(v.recent_volume, 0)::text AS recent_volume,
              a.issuer_home_domain,
@@ -474,7 +478,7 @@ export async function getAssets(pool: Pool, query: AssetsQuery): Promise<AssetPa
   } else {
     orderClause = 'a.holder_count DESC, a.asset_code ASC, a.asset_issuer ASC';
     query_sql = `
-      SELECT a.asset_code, a.asset_issuer, a.holder_count,
+      SELECT a.asset_code, a.contract_id, a.asset_issuer, a.holder_count,
              a.first_seen_ledger, a.last_activity_ledger,
              COALESCE(
                (SELECT SUM(volume)::text
@@ -513,6 +517,7 @@ export async function getAssets(pool: Pool, query: AssetsQuery): Promise<AssetPa
   return {
     items: items.map(row => ({
       code: row.asset_code,
+      contractId: row.contract_id ?? null,
       issuer: row.asset_issuer,
       holderCount: row.holder_count,
       firstSeenLedger: row.first_seen_ledger,

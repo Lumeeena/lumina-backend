@@ -27,6 +27,7 @@ resources:
   - graphql/service.yaml
   - graphql/deployment.yaml
   - graphql/poddisruptionbudget.yaml
+  - graphql/horizontalpodautoscaler.yaml
   - networkpolicy.yaml
   - policy/indexer-single-replica.yaml
   - backup/serviceaccount.yaml

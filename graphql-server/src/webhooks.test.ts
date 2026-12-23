@@ -12,6 +12,11 @@ import {
   registerWebhook,
   signPayload,
   validateWebhookUrl,
+  rotateWebhookSecret,
+  sendTestWebhook,
+  updateWebhook,
+  validateWebhookFilter,
+  WEBHOOK_EVENT_TYPES,
   WebhookValidationError,
 } from './webhooks';
 
@@ -203,4 +208,89 @@ test('dispatchWebhookEvent signs payload, retries with backoff, records attempts
   assert.equal(key42Deliveries.length, 4);
   assert.equal(key42Deliveries[3]?.status, 'dead_lettered');
   assert.equal((await listWebhookDeliveries(fakePool, 999)).length, 0);
+});
+
+// ── PATCH pause/resume, test delivery, rotation, event catalogue ─────────────
+test('WEBHOOK_EVENT_TYPES lists exactly what the dispatcher emits', () => {
+  assert.deepEqual(WEBHOOK_EVENT_TYPES.map((e) => e.type), ['ledger', 'events']);
+  for (const entry of WEBHOOK_EVENT_TYPES) assert.ok(entry.description.length > 0);
+});
+test('validateWebhookFilter rejects event types the dispatcher cannot emit', () => {
+  assert.throws(() => validateWebhookFilter({ eventTypes: ['payment.received'] }), WebhookValidationError);
+  assert.throws(() => validateWebhookFilter({ eventTypes: ['ledger', 'operation.created'] }), WebhookValidationError);
+  validateWebhookFilter({ eventTypes: ['ledger'] });
+  validateWebhookFilter({ eventTypes: ['events'] });
+  validateWebhookFilter({});
+});
+test('updateWebhook pauses and resumes without touching the secret', async () => {
+  const seen: Array<{ sql: string; params: unknown[] }> = [];
+  const row = {
+    id: 'wh-1', api_key_id: 7, network: 'mainnet',
+    url: 'https://hooks.example.com/stellar',
+    secret_ciphertext: encryptWebhookSecret('original-secret', 'key'),
+    filter: { eventTypes: ['ledger'] }, active: true, failure_count: 0,
+    last_delivery_at: null, created_at: new Date(),
+  };
+  const fakePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      seen.push({ sql, params });
+      if (sql.includes('UPDATE webhook_registrations')) return { rows: [{ ...row, active: params[4] === true }] };
+      return { rows: [row] };
+    },
+  } as unknown as Pool;
+  assert.equal((await updateWebhook(fakePool, { apiKeyId: 7, id: 'wh-1', active: false }))?.active, false);
+  assert.equal((await updateWebhook(fakePool, { apiKeyId: 7, id: 'wh-1', active: true }))?.active, true);
+  const update = seen.find((e) => e.sql.includes('SET url = $3, filter = $4::jsonb, active = $5'));
+  assert.ok(update);
+  assert.equal(update.params[3], JSON.stringify({ eventTypes: ['ledger'] }));
+  assert.equal(await updateWebhook(fakePool, { apiKeyId: 8, id: 'wh-1', active: false }), null);
+});
+test('sendTestWebhook delivers a signed webhook.test event and records it', async () => {
+  const inserts: Array<unknown[]> = [];
+  const row = {
+    id: 'wh-test', api_key_id: 7, network: 'mainnet',
+    url: 'https://hooks.example.com/stellar',
+    secret_ciphertext: encryptWebhookSecret('whsec_test', 'key'),
+    filter: null, active: true, failure_count: 0,
+    last_delivery_at: null, created_at: new Date(),
+  };
+  const fakePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('INSERT INTO webhook_deliveries')) inserts.push(params);
+      return { rows: [row] };
+    },
+  } as unknown as Pool;
+  const result = await sendTestWebhook(fakePool, { apiKeyId: 7, id: 'wh-test' }, {
+    lookup: PUBLIC_DNS,
+    fetchFn: (async () => new Response('{}', { status: 204 })) as typeof fetch,
+    sleep: async () => {},
+    maxRetries: 0,
+  });
+  assert.equal(result?.outcome, 'delivered');
+  assert.equal(result?.httpStatus, 204);
+  assert.equal(inserts.length, 1);
+  assert.equal(inserts[0]![2], 'webhook.test');
+  assert.equal(await sendTestWebhook(fakePool, { apiKeyId: 8, id: 'wh-test' }), null);
+});
+test('rotateWebhookSecret replaces the stored secret and returns the new one once', async () => {
+  const updates: Array<unknown[]> = [];
+  const row = {
+    id: 'wh-rot', api_key_id: 7, network: 'mainnet',
+    url: 'https://hooks.example.com/stellar',
+    secret_ciphertext: encryptWebhookSecret('old-secret', 'rotate-key'),
+    filter: null, active: true, failure_count: 0,
+    last_delivery_at: null, created_at: new Date(),
+  };
+  const fakePool = {
+    query: async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SET secret_ciphertext = $3')) updates.push(params);
+      return { rows: [row] };
+    },
+  } as unknown as Pool;
+  const rotated = await rotateWebhookSecret(fakePool, { apiKeyId: 7, id: 'wh-rot' }, { encryptionKey: 'rotate-key' });
+  assert.ok(rotated);
+  assert.notEqual(rotated.secret, 'old-secret');
+  assert.ok(rotated.secret.length >= 32);
+  assert.equal(decryptWebhookSecret(String(updates[0]![2]), 'rotate-key'), rotated.secret);
+  assert.equal(await rotateWebhookSecret(fakePool, { apiKeyId: 8, id: 'wh-rot' }), null);
 });

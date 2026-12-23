@@ -72,6 +72,7 @@ import { parseAsOfLedger } from './accountHistory';
 import { memoizeRequestQuery } from './requestMemo';
 import { getEffects } from './effects';
 import { getClaimableBalances } from './claimableBalances';
+import { getTokenTransfers } from './tokenTransfers';
 import { getTopAccountsByActivity, normalizeTopAccountsWindow } from './topAccounts';
 import { ERROR_CODES } from './errorCodes';
 import { latestLedgerCache } from './latestLedgerCache';
@@ -1207,6 +1208,46 @@ export const resolvers = {
           items,
           limit,
           (b) => [b.createdLedger, b.id],
+          'FORWARD',
+          Boolean(args.cursor)
+        ),
+      };
+    },
+
+    // ─── #590: Token Transfers ───────────────────────────────────────────
+    async tokenTransfers(
+      _: unknown,
+      args: {
+        network?: string | null;
+        contractId?: string | null;
+        account?: string | null;
+        eventType?: string | null;
+        fromLedger?: number | null;
+        toLedger?: number | null;
+        limit?: number | null;
+        cursor?: string | null;
+      },
+      ctx: Context
+    ) {
+      const network = networkArgument(args, ctx);
+      const limit = getPageSize(args.limit, DEFAULT_PAGE_LIMIT);
+      const items = await getTokenTransfers(ctx.pool, {
+        network: network.name,
+        contractId: args.contractId,
+        account: args.account,
+        eventType: args.eventType,
+        fromLedger: args.fromLedger,
+        toLedger: args.toLedger,
+        limit,
+        cursor: args.cursor,
+      });
+      return {
+        items,
+        pageInfo: pageInfo(
+          KEYSETS.tokenTransfers,
+          items,
+          limit,
+          t => [t.ledger, t.eventId],
           'FORWARD',
           Boolean(args.cursor)
         ),

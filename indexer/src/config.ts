@@ -34,6 +34,14 @@ export interface Config {
   dbPoolIdleTimeoutMs: number | undefined;
   dbPoolConnectionTimeoutMs: number | undefined;
   sorobanRpcUrl: string | undefined;
+  /**
+   * Where ledgers, transactions and operations are read from: `horizon`
+   * (default) or `rpc`, Soroban RPC's `getLedgers`, which needs every indexed
+   * network to have a Soroban RPC URL. See docs/HORIZON_CONTRACT.md.
+   */
+  ledgerSource: 'horizon' | 'rpc';
+  /** Ledgers requested per `getLedgers` call when `ledgerSource` is `rpc`. */
+  rpcLedgerBatchSize: number;
   indexedContractIds: string[];
   /** Seed LedgerKey XDRs (base64) to poll contract storage for, before any are discovered. */
   indexedContractStorageKeys: string[];
@@ -141,6 +149,15 @@ function intWithDefault(name: string, defaultValue: number, min?: number, max?: 
   return parsed;
 }
 
+/** `LEDGER_SOURCE`: `horizon` (default) or `rpc`. */
+function ledgerSourceWithDefault(): 'horizon' | 'rpc' {
+  const value = (process.env['LEDGER_SOURCE'] ?? '').trim().toLowerCase();
+  if (value === '' || value === 'horizon') return 'horizon';
+  if (value === 'rpc') return 'rpc';
+  log.fatal({ envVar: 'LEDGER_SOURCE', value }, `Configuration error: LEDGER_SOURCE must be "horizon" or "rpc", got "${value}"`);
+  process.exit(1);
+}
+
 /**
  * Parses a string with a default value.
  */
@@ -230,6 +247,8 @@ export function loadConfig(): Config {
     dbPoolIdleTimeoutMs: optionalInt('DB_POOL_IDLE_TIMEOUT', 1000),
     dbPoolConnectionTimeoutMs: optionalInt('DB_POOL_CONNECTION_TIMEOUT', 0),
     sorobanRpcUrl: optionalString('SOROBAN_RPC_URL'),
+    ledgerSource: ledgerSourceWithDefault(),
+    rpcLedgerBatchSize: intWithDefault('RPC_LEDGER_BATCH_SIZE', 10, 1, 200),
     indexedContractIds: (process.env['INDEXED_CONTRACT_IDS'] ?? '')
       .split(',')
       .map(id => id.trim())

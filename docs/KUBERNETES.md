@@ -9,11 +9,13 @@ differ per cluster.
 deploy/kubernetes/
   base/                    the workloads, identical everywhere
     indexer/               StatefulSet, Service, ConfigMap, ServiceAccount
-    graphql/               Deployment, Service, ConfigMap, ServiceAccount, PDB
+    graphql/               Deployment, Service, ConfigMap, ServiceAccount, PDB, HPA
     backup/                CronJobs, ConfigMap, ServiceAccount
     policy/                the admission policy that pins the indexer at one
     networkpolicy.yaml
     namespace.yaml
+  components/
+    graphql-request-rate-autoscaling/   adds request rate to the GraphQL HPA
   overlays/
     <yours>/               image registry, ingress, secret store, storage class
 ```
@@ -78,7 +80,8 @@ why it must not. Three layers hold it at one, from weakest to strongest:
    strategy — so for a moment there are two. The Kubernetes documentation points
    to a StatefulSet for an "at most one" guarantee: `lumina-indexer-0` is not
    recreated until the old `lumina-indexer-0` is gone.
-2. **`replicas: 1` in the manifest, and no HorizontalPodAutoscaler anywhere.**
+2. **`replicas: 1` in the manifest, and no HorizontalPodAutoscaler for it.**
+   (The GraphQL Deployment has one; the indexer never does.)
    The headless Service and the StatefulSet's identity work the same at one
    replica as at three.
 3. **A `ValidatingAdmissionPolicy`** (`base/policy/indexer-single-replica.yaml`)
@@ -157,6 +160,91 @@ so a single-node cluster still schedules. Every pod runs `runAsNonRoot`,
 seccomp profile; the namespace enforces the `restricted` Pod Security Standard
 rather than auditing it. The backup `verify` job needs a larger `/dev/shm` than
 the 64Mi default for parallel index builds and mounts one explicitly.
+
+## Autoscaling the GraphQL server
+
+The GraphQL Deployment has no fixed replica count. A HorizontalPodAutoscaler
+(`base/graphql/horizontalpodautoscaler.yaml`) owns it:
+
+| Setting                | Value                      | Why |
+| ---------------------- | -------------------------- | --- |
+| `minReplicas`          | 2                          | The floor the Deployment ran at before; with the PodDisruptionBudget it keeps one replica serving through a node drain. |
+| `maxReplicas`          | 10                         | Each replica holds `DB_POOL_MAX` connections plus one `LISTEN` connection. Raise it only after checking `max_connections` (see above). |
+| CPU target             | 70% of the 250m request    | Comes from metrics-server, which every cluster has. |
+| Request-rate target    | 50 operations/s per replica | Optional, added by `components/graphql-request-rate-autoscaling` (below). |
+| Scale up               | No stabilisation; double or add 2 pods (whichever is more) every 30 s | A spike is answered within a minute. |
+| Scale down             | Highest recommendation of the last 5 minutes; then 1 pod every 2 minutes | Removing a replica disconnects its subscriptions, see below. |
+
+The Deployment no longer sets `replicas`: a value there would reset the
+autoscaler's choice on every `kubectl apply`. A cluster without metrics-server
+stays at `minReplicas`.
+
+### Scaling on request rate
+
+CPU lags behind traffic when operations wait on Postgres rather than compute.
+To scale on operations per second as well, include the component in the
+overlay:
+
+```yaml
+resources:
+  - ../../base
+components:
+  - ../../components/graphql-request-rate-autoscaling
+```
+
+It adds a `Pods` metric, `lumina_graphql_operations_per_second`, averaged at 50
+per replica. That metric has to come from a custom metrics adapter;
+`components/graphql-request-rate-autoscaling/prometheus-adapter-rule.yaml` is a
+prometheus-adapter rule that derives it from the
+`lumina_graphql_operations_total` counter each replica exports on `/metrics`.
+Leave the component out on a cluster without an adapter: an HPA that cannot
+read one of its metrics still scales up on the others but never scales down.
+Tune the 50 from a load test: it is the per-replica rate at which p95 latency
+starts to rise.
+
+The autoscaler uses whichever metric asks for more replicas.
+
+### Subscriptions during scale-down
+
+Subscriptions are long-lived WebSockets pinned to the replica that accepted
+them, so scaling behaves differently for them than for queries:
+
+- **Scale-down closes them.** The removed pod gets the same treatment as in a
+  rollout: `preStop` waits 5 seconds for the endpoint removal to propagate, then
+  SIGTERM drains HTTP and closes the WebSocket server, within the 30-second
+  `terminationGracePeriodSeconds`. Every subscription on that pod ends, and its
+  clients have to reconnect, which they do to the replicas that are left. A
+  client that does not reconnect on close stops receiving events.
+- **Gradual on purpose.** One replica every two minutes, after five minutes of
+  lower load, means one replica's worth of clients reconnects at a time, and
+  `MAX_SUBSCRIPTIONS` on the remaining replicas is not hit by a whole fleet's
+  clients at once. Keep `MAX_SUBSCRIPTIONS × minReplicas` above the expected
+  number of open subscriptions.
+- **Scale-up does not rebalance.** Existing connections stay where they are; a
+  new replica only takes new subscriptions. Subscriptions use little CPU and no
+  request rate while idle, so a replica full of subscriptions can sit below both
+  targets. Watch `lumina_graphql_subscriptions_active` per pod and
+  `lumina_graphql_subscriptions_rejected_total` rather than relying on the
+  autoscaler for subscription capacity.
+
+### Checking that it scales
+
+```sh
+kubectl -n lumina get hpa lumina-graphql --watch
+```
+
+Drive load at the Service from inside the cluster, for example:
+
+```sh
+kubectl -n lumina run load --rm -it --image=williamyeh/hey -- \
+  -z 10m -c 50 -m POST -T application/json \
+  -d '{"query":"{ __typename }"}' http://lumina-graphql:4000/graphql
+```
+
+`TARGETS` rises above 70% and `REPLICAS` grows within a minute or two. After the
+load stops, replicas are removed one at a time, starting about five minutes
+later, back to 2. `kubectl -n lumina describe hpa lumina-graphql` lists each
+scaling decision and its reason.
 
 ## Configuration
 
