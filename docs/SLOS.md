@@ -88,6 +88,8 @@ Current alerts in `docker/observability/alerts.yml` are aligned with SLOs:
 | DatabasePoolErrors | Database availability | Aligned |
 | DatabasePoolExhausted | Database availability | Aligned |
 | GraphQLErrorRateHigh | API availability | Aligned (5% threshold) |
+| RegistryDiscoveryFailing | Indexing freshness | Aligned |
+| WebhookDeliveriesDeadLettered | None defined | No webhook delivery SLO yet |
 
 ## Recommendations
 

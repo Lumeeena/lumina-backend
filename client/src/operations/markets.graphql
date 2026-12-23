@@ -132,3 +132,103 @@ query TopAccounts($network: Network, $window: TopAccountsWindow, $limit: Int) {
     score
   }
 }
+
+# ── Market data operations (#584) ─────────────────────────────────────────────
+query OrderBook($network: Network, $baseAsset: String!, $counterAsset: String!, $depth: Int) {
+  orderBook(network: $network, baseAsset: $baseAsset, counterAsset: $counterAsset, depth: $depth) {
+    bids {
+      price
+      amount
+      offerCount
+    }
+    asks {
+      price
+      amount
+      offerCount
+    }
+    indexedAt
+  }
+}
+
+query PriceHistory(
+  $network: Network
+  $baseAsset: String!
+  $counterAsset: String!
+  $from: String
+  $to: String
+  $bucketSeconds: Int
+) {
+  priceHistory(
+    network: $network
+    baseAsset: $baseAsset
+    counterAsset: $counterAsset
+    from: $from
+    to: $to
+    bucketSeconds: $bucketSeconds
+  ) {
+    time
+    open
+    high
+    low
+    close
+    volume
+  }
+}
+
+query LiquidityPools(
+  $network: Network
+  $limit: Int
+  $cursor: String
+  $includeTotalCount: Boolean
+) {
+  liquidityPools(
+    network: $network
+    limit: $limit
+    cursor: $cursor
+    includeTotalCount: $includeTotalCount
+  ) {
+    items {
+      id
+      assetA
+      assetB
+      fee
+      reserveA
+      reserveB
+      totalShares
+    }
+    pageInfo {
+      ...PageInfoFields
+    }
+  }
+}
+
+query LiquidityPool($network: Network, $poolId: String!) {
+  liquidityPool(network: $network, poolId: $poolId) {
+    id
+    assetA
+    assetB
+    fee
+    reserveA
+    reserveB
+    totalShares
+  }
+}
+
+query AccountLiquidityPools($network: Network, $account: String!, $limit: Int, $cursor: String) {
+  accountLiquidityPools(network: $network, account: $account, limit: $limit, cursor: $cursor) {
+    items {
+      id
+      assetA
+      assetB
+      fee
+      reserveA
+      reserveB
+      totalShares
+      shareAmount
+    }
+    pageInfo {
+      hasNextPage
+      cursor
+    }
+  }
+}

@@ -44,6 +44,7 @@ import {
   getNetworkStats,
   getActivityRollups,
   getSharedWasmContracts,
+  getRegistryActivity,
   mapAccount,
   type AccountOrder,
 } from './db';
@@ -72,6 +73,7 @@ import { parseAsOfLedger } from './accountHistory';
 import { memoizeRequestQuery } from './requestMemo';
 import { getEffects } from './effects';
 import { getClaimableBalances } from './claimableBalances';
+import { getTokenTransfers } from './tokenTransfers';
 import { getTopAccountsByActivity, normalizeTopAccountsWindow } from './topAccounts';
 import { ERROR_CODES } from './errorCodes';
 import { latestLedgerCache } from './latestLedgerCache';
@@ -1064,6 +1066,7 @@ export const resolvers = {
         wasmHash: row.wasm_hash,
         deployedLedger: row.deployed_ledger,
         deployedAt: row.deployed_at,
+        registration: row.registration ?? null,
       };
     },
     async contracts(
@@ -1081,6 +1084,7 @@ export const resolvers = {
         wasmHash: row.wasm_hash,
         deployedLedger: row.deployed_ledger,
         deployedAt: row.deployed_at,
+        registration: row.registration ?? null,
       }));
     },
     async contractsPage(
@@ -1110,6 +1114,11 @@ export const resolvers = {
           Boolean(args.cursor)
         ),
       };
+    },
+    async registryActivity(_: unknown, args: { network?: string | null; type?: string | null; limit?: number; cursor?: number }, ctx: Context) {
+      const network = networkArgument(args, ctx);
+      const rows = await getRegistryActivity(ctx.pool, network.name, getPageSize(args.limit, 20), args.cursor, args.type);
+      return rows.map(row => ({ ...row, contractId: row.contract_id, transactionHash: row.transaction_hash, details: JSON.stringify(row.details ?? {}) }));
     },
 
     // ─── #228: Network Statistics ────────────────────────────────────────
@@ -1207,6 +1216,46 @@ export const resolvers = {
           items,
           limit,
           (b) => [b.createdLedger, b.id],
+          'FORWARD',
+          Boolean(args.cursor)
+        ),
+      };
+    },
+
+    // ─── #590: Token Transfers ───────────────────────────────────────────
+    async tokenTransfers(
+      _: unknown,
+      args: {
+        network?: string | null;
+        contractId?: string | null;
+        account?: string | null;
+        eventType?: string | null;
+        fromLedger?: number | null;
+        toLedger?: number | null;
+        limit?: number | null;
+        cursor?: string | null;
+      },
+      ctx: Context
+    ) {
+      const network = networkArgument(args, ctx);
+      const limit = getPageSize(args.limit, DEFAULT_PAGE_LIMIT);
+      const items = await getTokenTransfers(ctx.pool, {
+        network: network.name,
+        contractId: args.contractId,
+        account: args.account,
+        eventType: args.eventType,
+        fromLedger: args.fromLedger,
+        toLedger: args.toLedger,
+        limit,
+        cursor: args.cursor,
+      });
+      return {
+        items,
+        pageInfo: pageInfo(
+          KEYSETS.tokenTransfers,
+          items,
+          limit,
+          t => [t.ledger, t.eventId],
           'FORWARD',
           Boolean(args.cursor)
         ),

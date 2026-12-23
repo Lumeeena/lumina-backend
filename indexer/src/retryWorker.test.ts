@@ -49,7 +49,7 @@ function makePoolStub(pendingByCall: number[][]): {
 
 test('a ledger that succeeds on retry is removed from the queue', async () => {
   const indexed: number[] = [];
-  let removedLedgers: number[] = [];
+  const removedLedgers: number[] = [];
   let callCount = 0;
 
   const worker = new RetryWorker({
@@ -84,7 +84,7 @@ test('a ledger that fails on retry stays in the queue', async () => {
   const getPendingRetries = async () => {
     return callCount++ === 0 ? [55] : [];
   };
-  let removedLedgers: number[] = [];
+  const removedLedgers: number[] = [];
 
   const worker = new RetryWorker({
     pools: { read: {} as any, write: {} as any },
@@ -135,7 +135,7 @@ test('an indexOne that throws does not crash the worker', async () => {
 
 test('a failed ledger does not prevent later ledgers in the batch from retrying', async () => {
   const indexed: number[] = [];
-  let removedLedgers: number[] = [];
+  const removedLedgers: number[] = [];
   let callCount = 0;
 
   const worker = new RetryWorker({
@@ -193,7 +193,7 @@ test('the worker is a no-op when the queue is empty', async () => {
 
 test('multiple pending ledgers in one cycle are each retried', async () => {
   const indexed: number[] = [];
-  let removedLedgers: number[] = [];
+  const removedLedgers: number[] = [];
   let callCount = 0;
 
   const worker = new RetryWorker({
