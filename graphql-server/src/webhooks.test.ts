@@ -9,6 +9,7 @@ import {
   isPrivateOrLoopbackIp,
   listWebhookDeliveries,
   listWebhooks,
+  processDueWebhookDeliveries,
   registerWebhook,
   signPayload,
   validateWebhookUrl,
@@ -21,6 +22,207 @@ import {
 } from './webhooks';
 
 const PUBLIC_DNS = async () => [{ address: '93.184.216.34', family: 4 }];
+
+interface StoredDelivery {
+  id: number;
+  webhook_id: string;
+  api_key_id: number;
+  event_type: string;
+  payload: unknown;
+  attempt: number;
+  status: 'pending' | 'delivered' | 'failed' | 'dead_lettered';
+  http_status: number | null;
+  error: string | null;
+  delivered_at: Date;
+  next_attempt_at: Date | null;
+}
+
+interface StoredRegistration {
+  id: string;
+  api_key_id: number;
+  network: string;
+  url: string;
+  secret_ciphertext: string;
+  filter: { eventTypes?: string[] };
+  active: boolean;
+  failure_count: number;
+  last_delivery_at: Date | null;
+  created_at: Date;
+}
+
+interface FakeClient {
+  query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number }>;
+  release: () => void;
+  locks: Set<number>;
+}
+
+/** In-memory stand-in for the two webhook tables, including row locks. */
+class FakeWebhookStore {
+  now = 1_700_000_000_000;
+  registrations: StoredRegistration[] = [];
+  deliveries: StoredDelivery[] = [];
+  locked = new Set<number>();
+  sqls: string[] = [];
+  private nextId = 1;
+
+  constructor(registration?: Partial<StoredRegistration>) {
+    this.registrations.push({
+      id: '00000000-0000-0000-0000-000000000001',
+      api_key_id: 42,
+      network: 'mainnet',
+      url: 'https://hooks.example.com/retry',
+      secret_ciphertext: encryptWebhookSecret('whsec_test', 'enc-key'),
+      filter: { eventTypes: ['ledger'] },
+      active: true,
+      failure_count: 0,
+      last_delivery_at: null,
+      created_at: new Date(this.now),
+      ...registration,
+    });
+  }
+
+  pool(): Pool {
+    const client: FakeClient = {
+      locks: new Set<number>(),
+      query: async (sql: string, params: unknown[] = []) => this.query(sql, params, client),
+      release: () => this.releaseLocks(client),
+    };
+    return {
+      query: async (sql: string, params: unknown[] = []) => this.query(sql, params),
+      connect: async () => client,
+    } as unknown as Pool;
+  }
+
+  private releaseLocks(client?: FakeClient): void {
+    if (!client) return;
+    for (const id of client.locks) this.locked.delete(id);
+    client.locks.clear();
+  }
+
+  private query(
+    sql: string,
+    params: unknown[],
+    client?: FakeClient
+  ): { rows: any[]; rowCount: number } {
+    const norm = sql.replace(/\s+/g, ' ').trim();
+    this.sqls.push(norm);
+
+    if (norm === 'BEGIN' || norm === 'COMMIT' || norm === 'ROLLBACK') {
+      this.releaseLocks(client);
+      return { rows: [], rowCount: 0 };
+    }
+
+    if (norm.includes('FROM webhook_deliveries d') && norm.includes('FOR UPDATE OF d SKIP LOCKED')) {
+      const due = this.deliveries.find(
+        (d) =>
+          d.status === 'pending' &&
+          d.next_attempt_at !== null &&
+          d.next_attempt_at.getTime() <= this.now &&
+          !this.locked.has(d.id)
+      );
+      if (!due) return { rows: [], rowCount: 0 };
+      this.locked.add(due.id);
+      client?.locks.add(due.id);
+      const reg = this.registrations.find((r) => r.id === due.webhook_id)!;
+      return {
+        rows: [{
+          id: due.id,
+          webhook_id: due.webhook_id,
+          api_key_id: due.api_key_id,
+          event_type: due.event_type,
+          payload: due.payload,
+          attempt: due.attempt,
+          url: reg.url,
+          secret_ciphertext: reg.secret_ciphertext,
+          failure_count: reg.failure_count,
+        }],
+        rowCount: 1,
+      };
+    }
+
+    if (norm.includes('FROM webhook_registrations') && !norm.includes('webhook_deliveries')) {
+      const rows = this.registrations.filter((r) => {
+        if (!r.active) return false;
+        if (typeof params[0] === 'string' && norm.includes('network = $1')) {
+          return r.network === params[0];
+        }
+        return true;
+      });
+      return { rows, rowCount: rows.length };
+    }
+
+    if (norm.startsWith('INSERT INTO webhook_deliveries')) {
+      const deadLetter = norm.includes("'dead_lettered'");
+      const row: StoredDelivery = {
+        id: this.nextId++,
+        webhook_id: String(params[0]),
+        api_key_id: Number(params[1]),
+        event_type: String(params[2]),
+        payload: JSON.parse(String(params[3])),
+        attempt: Number(params[4]),
+        status: deadLetter ? 'dead_lettered' : 'pending',
+        http_status: deadLetter ? (params[5] as number | null) : null,
+        error: deadLetter ? (params[6] as string | null) : null,
+        delivered_at: new Date(this.now),
+        next_attempt_at: deadLetter
+          ? null
+          : new Date(this.now + Number(params[5] ?? 0)),
+      };
+      this.deliveries.push(row);
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (norm.startsWith('UPDATE webhook_deliveries')) {
+      const row = this.deliveries.find((d) => d.id === Number(params[0]));
+      if (row) {
+        if (norm.includes("status = 'delivered'")) {
+          row.status = 'delivered';
+          row.http_status = params[1] as number;
+          row.error = null;
+          row.next_attempt_at = null;
+        } else if (norm.includes("status = 'failed'")) {
+          row.status = 'failed';
+          row.http_status = params[1] as number | null;
+          row.error = params[2] as string | null;
+          row.next_attempt_at = null;
+        } else if (norm.includes("status = 'dead_lettered'")) {
+          row.status = 'dead_lettered';
+          row.http_status = null;
+          row.error = params[1] as string;
+          row.next_attempt_at = null;
+        }
+        row.delivered_at = new Date(this.now);
+      }
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (norm.startsWith('UPDATE webhook_registrations')) {
+      const reg = this.registrations.find((r) => r.id === params[0]);
+      if (reg) {
+        if (norm.includes('last_delivery_at = NOW(), failure_count = 0')) {
+          reg.last_delivery_at = new Date(this.now);
+          reg.failure_count = 0;
+        } else if (norm.includes('failure_count = $2')) {
+          reg.failure_count = Number(params[1]);
+          if (params[2] === true) reg.active = false;
+        } else if (norm.includes('active = FALSE, failure_count = failure_count + 1')) {
+          reg.active = false;
+          reg.failure_count += 1;
+        }
+      }
+      return { rows: [], rowCount: 1 };
+    }
+
+    if (norm.includes('FROM webhook_deliveries')) {
+      const rows = this.deliveries
+        .filter((d) => d.api_key_id === params[0])
+        .sort((a, b) => b.delivered_at.getTime() - a.delivered_at.getTime() || b.id - a.id);
+      return { rows: rows.slice(0, Number(params[params.length - 1] ?? 50)), rowCount: rows.length };
+    }
+
+    return { rows: [], rowCount: 0 };
+  }
+}
 
 test('signPayload produces deterministic HMAC-SHA256 hex digest', () => {
   const sig1 = signPayload('super-secret', '{"type":"ledger"}');
@@ -129,85 +331,142 @@ test('registerWebhook persists to DB, scopes by api_key_id, and survives restart
   assert.equal((await listWebhooks(fakePool, 7)).length, 0);
 });
 
-test('dispatchWebhookEvent signs payload, retries with backoff, records attempts, and dead-letters', async () => {
-  const deliveries: Array<Record<string, unknown>> = [];
-  const registration = {
-    id: '00000000-0000-0000-0000-000000000001',
-    api_key_id: 42,
+test('dispatchWebhookEvent persists a pending delivery that a fresh worker delivers after restart', async () => {
+  const store = new FakeWebhookStore();
+  const event = {
+    type: 'ledger',
     network: 'mainnet',
-    url: 'https://hooks.example.com/retry',
-    secret_ciphertext: encryptWebhookSecret('whsec_test', 'enc-key'),
-    filter: { eventTypes: ['ledger'] },
-    active: true,
-    failure_count: 2, // one more failure triggers dead-letter disable
-    last_delivery_at: null,
-    created_at: new Date(),
+    data: { ledger: 500 },
+    timestamp: new Date('2026-05-01T00:00:00Z'),
   };
 
-  const fakePool = {
-    query: async (sql: string, params: unknown[] = []) => {
-      if (sql.includes('FROM webhook_registrations')) {
-        return { rows: [registration], rowCount: 1 };
-      }
-      if (sql.includes('INSERT INTO webhook_deliveries')) {
-        deliveries.push({
-          id: deliveries.length + 1,
-          webhook_id: params[0],
-          api_key_id: params[1],
-          event_type: params[2],
-          payload: JSON.parse(String(params[3])),
-          attempt: params[4],
-          status: params[5],
-          http_status: params[6],
-          error: params[7],
-          delivered_at: new Date(),
-        });
-        return { rows: [], rowCount: 1 };
-      }
-      if (sql.includes('UPDATE webhook_registrations')) {
-        registration.failure_count = Number(params[1]);
-        if (params[2] === true) registration.active = false;
-        return { rows: [], rowCount: 1 };
-      }
-      if (sql.includes('FROM webhook_deliveries')) {
-        return { rows: deliveries.filter((d) => d['api_key_id'] === params[0]), rowCount: deliveries.length };
-      }
-      return { rows: [], rowCount: 0 };
-    },
-  } as unknown as Pool;
+  await dispatchWebhookEvent(store.pool(), event);
 
-  const sleepDelays: number[] = [];
+  assert.equal(store.deliveries.length, 1);
+  const queued = store.deliveries[0]!;
+  assert.equal(queued.status, 'pending');
+  assert.equal(queued.attempt, 0);
+  assert.equal(queued.next_attempt_at?.getTime(), store.now);
+
+  // A new worker/pool has no in-memory retry state to inherit: the row is the queue.
+  store.now += 5_000;
   const seenSignatures: string[] = [];
+  const processed = await processDueWebhookDeliveries(store.pool(), {
+    lookup: PUBLIC_DNS,
+    encryptionKey: 'enc-key',
+    fetchFn: (async (_url: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
+      const sig = init?.headers?.['X-Webhook-Signature'] ?? '';
+      seenSignatures.push(sig);
+      assert.equal(sig, signPayload('whsec_test', String(init?.body ?? '')));
+      return { ok: true, status: 204 } as Response;
+    }) as typeof fetch,
+  });
 
-  await dispatchWebhookEvent(
-    fakePool,
-    { type: 'ledger', network: 'mainnet', data: { ledger: 500 }, timestamp: new Date('2026-05-01T00:00:00Z') },
-    {
-      lookup: PUBLIC_DNS,
-      encryptionKey: 'enc-key',
-      maxRetries: 2,
-      retryBaseMs: 10,
-      sleep: async (ms) => {
-        sleepDelays.push(ms);
-      },
-      fetchFn: (async (_url: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
-        const sig = init?.headers?.['X-Webhook-Signature'] ?? '';
-        seenSignatures.push(sig);
-        assert.equal(sig, signPayload('whsec_test', String(init?.body ?? '')));
-        return { ok: false, status: 503 } as Response;
-      }) as typeof fetch,
-    }
-  );
+  assert.equal(processed, 1);
+  assert.equal(seenSignatures.length, 1);
+  assert.equal(store.deliveries[0]!.status, 'delivered');
+  assert.equal(store.deliveries[0]!.http_status, 204);
+  assert.equal(store.deliveries[0]!.next_attempt_at, null);
+  assert.equal(store.registrations[0]!.last_delivery_at?.getTime(), store.now);
+});
 
-  // 3 attempts (0, 1, 2) + 1 dead-letter record; exponential backoff delays [10, 20].
+test('failed attempts persist next_attempt_at, back off exponentially, and dead-letter', async () => {
+  const store = new FakeWebhookStore({ failure_count: 2 });
+  await dispatchWebhookEvent(store.pool(), {
+    type: 'ledger',
+    network: 'mainnet',
+    data: { ledger: 500 },
+    timestamp: new Date('2026-05-01T00:00:00Z'),
+  });
+
+  const seenSignatures: string[] = [];
+  const deps = {
+    lookup: PUBLIC_DNS,
+    encryptionKey: 'enc-key',
+    maxRetries: 2,
+    retryBaseMs: 10,
+    fetchFn: (async (_url: unknown, init?: { headers?: Record<string, string>; body?: string }) => {
+      const sig = init?.headers?.['X-Webhook-Signature'] ?? '';
+      seenSignatures.push(sig);
+      assert.equal(sig, signPayload('whsec_test', String(init?.body ?? '')));
+      return { ok: false, status: 503 } as Response;
+    }) as typeof fetch,
+  };
+
+  // Attempt 0 fails and schedules attempt 1 in 10ms.
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 1);
+  assert.equal(store.deliveries[0]!.status, 'failed');
+  assert.equal(store.deliveries[1]!.status, 'pending');
+  assert.equal(store.deliveries[1]!.next_attempt_at!.getTime() - store.now, 10);
+
+  // Not due yet: a poll before the scheduled time does nothing.
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 0);
+  store.now += 9;
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 0);
+  store.now += 1;
+
+  // Attempt 1 fails and schedules attempt 2 in 20ms.
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 1);
+  assert.equal(store.deliveries[1]!.status, 'failed');
+  assert.equal(store.deliveries[2]!.attempt, 2);
+  assert.equal(store.deliveries[2]!.next_attempt_at!.getTime() - store.now, 20);
+
+  store.now += 20;
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 1);
   assert.equal(seenSignatures.length, 3);
-  assert.deepEqual(sleepDelays, [10, 20]);
-  assert.equal(registration.active, false);
+  assert.deepEqual(store.deliveries.map((d) => d.status), [
+    'failed',
+    'failed',
+    'failed',
+    'dead_lettered',
+  ]);
+  assert.equal(store.deliveries[3]!.attempt, 3);
+  assert.equal(store.registrations[0]!.failure_count, 3);
+  assert.equal(store.registrations[0]!.active, false);
+  assert.ok(
+    store.sqls.some((sql) => /FOR UPDATE OF d SKIP LOCKED/.test(sql)),
+    'worker must claim due rows with SKIP LOCKED'
+  );
+});
 
-  const key42Deliveries = await listWebhookDeliveries(fakePool, 42);
-  assert.equal(key42Deliveries.length, 4);
-  assert.equal(key42Deliveries[3]?.status, 'dead_lettered');
-  assert.equal((await listWebhookDeliveries(fakePool, 999)).length, 0);
+test('two replicas never deliver the same in-flight attempt twice', async () => {
+  const store = new FakeWebhookStore();
+  await dispatchWebhookEvent(store.pool(), {
+    type: 'ledger',
+    network: 'mainnet',
+    data: { ledger: 777 },
+    timestamp: new Date('2026-05-01T00:00:00Z'),
+  });
+
+  let fetchCount = 0;
+  let markStarted!: () => void;
+  let releaseFetch!: () => void;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { releaseFetch = resolve; });
+  const deps = {
+    lookup: PUBLIC_DNS,
+    encryptionKey: 'enc-key',
+    fetchFn: (async () => {
+      fetchCount += 1;
+      markStarted();
+      await gate;
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch,
+  };
+
+  const replicaA = processDueWebhookDeliveries(store.pool(), deps);
+  await started;
+
+  // Replica B polls while A holds the row lock: SKIP LOCKED finds nothing due.
+  assert.equal(await processDueWebhookDeliveries(store.pool(), deps), 0);
+  assert.equal(fetchCount, 1);
+
+  releaseFetch();
+  assert.equal(await replicaA, 1);
+  assert.equal(fetchCount, 1);
+  assert.equal(store.deliveries.length, 1);
+  assert.equal(store.deliveries[0]!.status, 'delivered');
+  assert.equal((await listWebhookDeliveries(store.pool(), 42)).length, 1);
 });
 
 // ── PATCH pause/resume, test delivery, rotation, event catalogue ─────────────

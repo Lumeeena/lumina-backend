@@ -53,7 +53,7 @@ import { ERROR_CODES, errorWithStableCode, withStableErrorCode } from './errorCo
 import { loadSlowOperationThresholdMs, slowOperationPlugin } from './slowOperations';
 import { scheduledExportOptions, startScheduledExports } from './scheduledExport';
 import { loadMigrations, runMigrations } from './migrations';
-import { createWebhooksRouter, dispatchWebhookEvent } from './webhooks';
+import { createWebhooksRouter, dispatchWebhookEvent, startWebhookRetryWorker } from './webhooks';
 import { resolveDatabaseUrl } from '@lumina/shared';
 
 interface Context extends BaseContext {
@@ -140,6 +140,7 @@ notifier.onNotification(notification => {
   });
 });
 let stopScheduledExports: () => Promise<void> = async () => {};
+let stopWebhookRetries: () => Promise<void> = async () => {};
 
 async function main() {
   // Resolved before the first request and before the listener binds: a
@@ -236,6 +237,7 @@ async function main() {
           return {
             async drainServer() {
               await stopScheduledExports();
+              await stopWebhookRetries();
               await wsCleanup.dispose();
               await notifier.stop();
             },
@@ -252,6 +254,8 @@ async function main() {
     stopScheduledExports = startScheduledExports(pool, exportOptions);
     log.info({ bucket: exportOptions.bucket, intervalMs: exportOptions.intervalMs }, 'scheduled exports enabled');
   }
+  stopWebhookRetries = startWebhookRetryWorker(pool);
+  log.info('webhook retry worker enabled');
 
   // Ahead of the GraphQL middleware so an operator can always reach them, even
   // while the schema layer is unhappy.
