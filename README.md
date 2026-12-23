@@ -633,6 +633,8 @@ dashboard panel never disagree.
 | Queries waiting on a DB connection | any, for 5m         | warning  |
 | LISTEN connection down             | > 5m                | warning  |
 | GraphQL error ratio                | > 5% for 10m        | warning  |
+| Registry discovery failing         | repeatedly, for 15m | warning  |
+| Webhook deliveries dead-lettered   | any, within 15m     | warning  |
 
 Both indexer thresholds are configurable with
 `HEALTH_MAX_SECONDS_SINCE_INDEX` and `HEALTH_MAX_LAG_LEDGERS`.
@@ -668,6 +670,59 @@ is down and reconnecting; queries are unaffected and this is not fatal to
 health. If it stays down, check Postgres connectivity from the GraphQL
 container. `lumina_graphql_subscriptions_rejected_total` increasing means
 clients are hitting the `MAX_SUBSCRIPTIONS` ceiling.
+
+### Runbook: registry discovery is failing
+
+`RegistryDiscoveryFailing` means polls of the Lumina Registry contract keep
+erroring. The indexer carries on with the contracts it already knew about, so
+nothing else looks wrong, but contracts registered since the last good poll are
+not indexed.
+
+1. **Find the network and the error.** The metric has no network label. Look for
+   `registry polling failed` in the indexer logs; the line carries `network` and
+   `err`.
+2. **If the RPC is unreachable or rate limiting**, check that network's Soroban
+   RPC URL. Contract event indexing uses the same endpoint, so
+   `lumina_indexing_errors_total{loop="contract-events"}` usually rises too.
+3. **If the read account is not found**, `REGISTRY_READ_ACCOUNT` (or
+   `<NAME>_REGISTRY_READ_ACCOUNT`) must be a funded account on that network.
+   Testnet accounts disappear when testnet is reset.
+4. **If the simulation fails**, check that `REGISTRY_CONTRACT_ID` is deployed on
+   that network and that any `REGISTRY_NETWORK_PASSPHRASE` override matches it.
+5. **Confirm recovery.** The next successful poll logs
+   `registry discovery complete` and replaces the stale list. No restart is
+   needed unless you changed configuration.
+
+### Runbook: webhook deliveries are dead-lettered
+
+`WebhookDeliveriesDeadLettered` means at least one event was given up on. Dead
+letters are not retried, so the customer has missed that event.
+
+1. **Find who is affected and why.**
+
+   ```sql
+   SELECT d.webhook_id, d.api_key_id, r.url, r.active, d.attempt, d.http_status, d.error,
+          COUNT(*) AS dead_letters, MAX(d.delivered_at) AS latest
+   FROM webhook_deliveries d
+   JOIN webhook_registrations r ON r.id = d.webhook_id
+   WHERE d.status = 'dead_lettered'
+     AND d.delivered_at > NOW() - INTERVAL '1 hour'
+   GROUP BY 1, 2, 3, 4, 5, 6, 7
+   ORDER BY dead_letters DESC;
+   ```
+
+2. **If one webhook is affected**, the receiver is the likely cause. An
+   `http_status` means it answered with an error; without one, `error` holds the
+   connection failure. Contact the owner of that API key.
+3. **If many unrelated webhooks fail at once**, suspect our side: check outbound
+   network access and DNS from the GraphQL container.
+4. **If `attempt` is 0**, the URL failed validation before anything was sent, for
+   example because it now resolves to a private address. The webhook is disabled
+   straight away. Do not re-enable it until the owner has explained the change.
+5. **Restore delivery.** A webhook is also disabled after repeated dead letters
+   (`active = false`). Once the receiver is fixed, the owner registers it again.
+   Events missed in the meantime are not replayed; their payloads are kept in
+   `webhook_deliveries.payload` if the customer needs them.
 
 ### Database Backup & Restore Runbook
 

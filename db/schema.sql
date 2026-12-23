@@ -973,6 +973,18 @@ CREATE INDEX IF NOT EXISTS idx_contract_deployments_by_ledger
 CREATE INDEX IF NOT EXISTS idx_contract_deployments_by_deployer
   ON contract_deployments (network, deployer);
 
+CREATE TABLE IF NOT EXISTS registry_registrations (
+  network text NOT NULL, contract_id text NOT NULL, name text NOT NULL,
+  categories text[] NOT NULL DEFAULT '{}', stake numeric NOT NULL DEFAULT 0,
+  verification text, active boolean NOT NULL DEFAULT true,
+  updated_ledger bigint NOT NULL, PRIMARY KEY (network, contract_id)
+);
+CREATE TABLE IF NOT EXISTS registry_activity (
+  id bigserial PRIMARY KEY, network text NOT NULL, contract_id text NOT NULL,
+  type text NOT NULL, ledger bigint NOT NULL, transaction_hash text,
+  details jsonb NOT NULL DEFAULT '{}'
+);
+
 CREATE TABLE IF NOT EXISTS activity_rollups (
   network text NOT NULL,
   granularity text NOT NULL CHECK (granularity IN ('hour', 'day')),

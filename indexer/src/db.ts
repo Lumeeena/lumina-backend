@@ -849,6 +849,31 @@ export async function insertContractEvents(
   });
 }
 
+/** Persists registry lifecycle events and current registration state. */
+export async function insertRegistryActivity(pool: Pool, network: string, events: ContractEvent[]): Promise<void> {
+  for (const event of events) {
+    const type = String(event.topics[0] ?? '').toLowerCase();
+    if (!['registered', 'deactivated', 'deregistered', 'slashed', 'verified'].includes(type)) continue;
+    const value = event.value && typeof event.value === 'object' ? event.value as Record<string, unknown> : {};
+    await pool.query(`INSERT INTO registry_activity
+      (network, contract_id, type, ledger, transaction_hash, details)
+      VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+      [network, String(value.contract_id ?? event.contractId), type, event.ledger, event.transactionHash, JSON.stringify(value)]);
+    if (type === 'registered') {
+      await pool.query(`INSERT INTO registry_registrations
+        (network, contract_id, name, categories, stake, verification, active, updated_ledger)
+        VALUES ($1,$2,$3,$4,$5,$6,true,$7)
+        ON CONFLICT (network, contract_id) DO UPDATE SET name=EXCLUDED.name,
+          categories=EXCLUDED.categories, stake=EXCLUDED.stake, verification=EXCLUDED.verification,
+          active=true, updated_ledger=EXCLUDED.updated_ledger`,
+        [network, String(value.contract_id ?? event.contractId), String(value.name ?? ''), value.categories ?? [], String(value.stake ?? 0), value.verification ?? null, event.ledger]);
+    } else if (type === 'deactivated' || type === 'deregistered') {
+      await pool.query(`UPDATE registry_registrations SET active=false, updated_ledger=$3
+        WHERE network=$1 AND contract_id=$2`, [network, String(value.contract_id ?? event.contractId), event.ledger]);
+    }
+  }
+}
+
 /**
  * Store decoded SEP-41 token movements.
  *
