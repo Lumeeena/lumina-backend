@@ -83,6 +83,9 @@ Representative test cases covered:
   - Default query and keyset cursor (`(deployed_ledger, contract_id) < (...)`); parameter order asserted
 - **`getSharedWasmContracts`**:
   - Default query; parameter order `network, wasmHash, excludeContractId, limit` asserted
+- **`getTokenTransfers`**:
+  - Default listing, contract filter, account filter (`(from_address = $2 OR to_address = $2)`), and combined filters with a `(ledger, event_id)` keyset cursor
+  - Values bound as parameters (never interpolated); network in every predicate; no `OFFSET`
 
 ---
 

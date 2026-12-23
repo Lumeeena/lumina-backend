@@ -1,0 +1,18 @@
+# Not applied by kustomize: a rule to add to prometheus-adapter's configuration
+# (`rules.custom` in its Helm values, or the `config.yaml` of its ConfigMap).
+#
+# It turns the counter every GraphQL replica exports on /metrics into a per-pod
+# rate the HorizontalPodAutoscaler can read. Prometheus must scrape the pods
+# with `namespace` and `pod` labels, which the usual Kubernetes pod discovery
+# relabelling provides.
+rules:
+  custom:
+    - seriesQuery: 'lumina_graphql_operations_total{namespace!="",pod!=""}'
+      resources:
+        overrides:
+          namespace: { resource: namespace }
+          pod: { resource: pod }
+      name:
+        matches: "^lumina_graphql_operations_total$"
+        as: "lumina_graphql_operations_per_second"
+      metricsQuery: 'sum(rate(<<.Series>>{<<.LabelMatchers>>}[2m])) by (<<.GroupBy>>)'

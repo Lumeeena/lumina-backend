@@ -111,6 +111,8 @@ import { getRetentionInfo, getContractStorageEntries } from './soroban';
 import { getLatestLedgerSequence, getLedger, getLedgerOperations, getLedgerTransactions, getLedgerEffects, getTrades, getLiquidityPool, initializeHorizonClient } from './horizon';
 import { getActiveContracts, resolveRegistryConfigs, type RegistryConfig } from './registry';
 import { getEvents, getLatestLedgerSequence as getLatestRpcLedgerSequence, type ContractEvent } from './soroban';
+import { RpcLedgerSource } from './rpcLedgers';
+import type { HorizonEffect } from './horizon';
 import { resolveNetworks, type NetworkConfig } from './networks';
 import { HorizonUnavailableError } from '@lumina/shared';
 import { flagLookalikeAssets } from './assetIssuer';
@@ -262,6 +264,11 @@ interface NetworkLoop {
   accountCacheOrder: string[];
   retryWorker?: RetryWorker;
   /**
+   * Set when `LEDGER_SOURCE=rpc`: ledgers come from Soroban RPC `getLedgers`
+   * instead of Horizon, through the same write path and integrity checks.
+   */
+  ledgerSource?: RpcLedgerSource;
+  /**
    * The in-flight account-refresh batch, if one is running.
    *
    * Held so the queue is drained by one batch at a time: each poll tick calls
@@ -274,8 +281,24 @@ interface NetworkLoop {
 
 function createLoop(network: NetworkConfig, registries: Map<string, RegistryConfig>): NetworkLoop {
   const override = process.env[`${network.name.toUpperCase()}_INDEXED_CONTRACT_IDS`];
+  let ledgerSource: RpcLedgerSource | undefined;
+  if (config.ledgerSource === 'rpc') {
+    if (!network.sorobanRpcUrl) {
+      log.fatal(
+        { network: network.name },
+        'Configuration error: LEDGER_SOURCE=rpc needs a Soroban RPC URL for every network (SOROBAN_RPC_URL or <NAME>_SOROBAN_RPC_URL)'
+      );
+      process.exit(1);
+    }
+    ledgerSource = new RpcLedgerSource({
+      rpcUrl: network.sorobanRpcUrl,
+      networkPassphrase: network.networkPassphrase,
+      batchSize: config.rpcLedgerBatchSize,
+    });
+  }
   return {
     network,
+    ledgerSource,
     sorobanRpcUrl: network.sorobanRpcUrl,
     staticContractIds:
       override === undefined
@@ -325,18 +348,40 @@ function pruneAccountCache(cache: Map<string, number>, order: string[], now: num
   }
 }
 
-async function fetchAndIndexLedger(loop: NetworkLoop, sequence: number, isBackfillMode = false): Promise<void> {
-  const name = loop.network.name;
-  log.debug({ network: name, ledger: sequence, isBackfill: isBackfillMode }, 'indexing ledger');
+/** The network's current tip, from whichever source ledgers are read from. */
+function getLatestSourceLedger(loop: NetworkLoop): Promise<number> {
+  return loop.ledgerSource
+    ? loop.ledgerSource.getLatestLedgerSequence()
+    : getLatestLedgerSequence(loop.network.horizonUrl);
+}
 
+/**
+ * One ledger's records from the configured source. The RPC source yields the
+ * same ledger, transaction and operation records as Horizon, but no effects:
+ * those are Horizon's own computation.
+ */
+async function fetchLedgerRecords(loop: NetworkLoop, sequence: number) {
+  if (loop.ledgerSource) {
+    const decoded = await loop.ledgerSource.getLedger(sequence);
+    return { ...decoded, effects: [] as HorizonEffect[] };
+  }
   const [ledger, transactions, operations, effects] = await Promise.all([
     getLedger(loop.network.horizonUrl, sequence),
     getLedgerTransactions(loop.network.horizonUrl, sequence),
     getLedgerOperations(loop.network.horizonUrl, sequence),
     getLedgerEffects(loop.network.horizonUrl, sequence),
   ]);
+  return { ledger, transactions, operations, effects };
+}
 
-  const poolIds = [...new Set(operations
+async function fetchAndIndexLedger(loop: NetworkLoop, sequence: number, isBackfillMode = false): Promise<void> {
+  const name = loop.network.name;
+  log.debug({ network: name, ledger: sequence, isBackfill: isBackfillMode }, 'indexing ledger');
+
+  const { ledger, transactions, operations, effects } = await fetchLedgerRecords(loop, sequence);
+
+  // Absolute pool state is a Horizon lookup; an RPC-only indexer goes without it.
+  const poolIds = loop.ledgerSource ? [] : [...new Set(operations
     .filter(op => op.type === 'liquidity_pool_deposit' || op.type === 'liquidity_pool_withdraw')
     .map(op => op.liquidity_pool_id as string).filter(Boolean))];
   const poolStates: Record<string, { fee_bp: number; reserves: Array<{ asset: string; amount: string }>; total_shares: string }> = {};
@@ -398,7 +443,9 @@ async function auditOneLedger(loop: NetworkLoop, indexOne: (sequence: number) =>
   if (sequence === null) return null;
 
   const [ledger, actual] = await Promise.all([
-    getLedger(loop.network.horizonUrl, sequence),
+    loop.ledgerSource
+      ? loop.ledgerSource.getLedger(sequence).then(decoded => decoded.ledger)
+      : getLedger(loop.network.horizonUrl, sequence),
     getLedgerRowCounts(readPool, network, sequence),
   ]);
   loop.integrityCursor = sequence;
@@ -881,7 +928,7 @@ async function runNetworkLoop(loop: NetworkLoop): Promise<void> {
       loop.cursor = START_LEDGER - 1;
       log.info({ network: name, ledger: START_LEDGER }, 'starting from configured START_LEDGER');
     } else if (loop.cursor === 0) {
-      loop.cursor = await getLatestLedgerSequence(loop.network.horizonUrl);
+      loop.cursor = await getLatestSourceLedger(loop);
       log.info({ network: name, ledger: loop.cursor + 1 }, 'starting from latest ledger');
     } else {
       log.info({ network: name, ledger: loop.cursor + 1 }, 'resuming from ledger');
@@ -1005,7 +1052,7 @@ async function runNetworkLoop(loop: NetworkLoop): Promise<void> {
       }
       loop.loopTick++;
 
-      const latest = await getLatestLedgerSequence(loop.network.horizonUrl);
+      const latest = await getLatestSourceLedger(loop);
       loop.state.latestHorizonLedger = latest;
       horizonPaused.set({ network: name }, 0);
       loop.state.horizonPaused = false;

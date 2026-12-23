@@ -8,7 +8,9 @@ metadata:
     app.kubernetes.io/name: lumina-graphql
     app.kubernetes.io/component: api
 spec:
-  replicas: 2
+  # No `replicas` here: the HorizontalPodAutoscaler (horizontalpodautoscaler.yaml)
+  # owns the replica count, between 2 and 10. A value here would reset it on
+  # every `kubectl apply`.
   # Surge rather than dip: a rollout never takes capacity below `replicas`.
   strategy:
     type: RollingUpdate
