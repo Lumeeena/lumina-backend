@@ -406,7 +406,7 @@ async function fetchAndIndexLedger(loop: NetworkLoop, sequence: number, isBackfi
   });
   const addressesToFetch = await getAccountsNeedingRefresh(readPool, name, expiredAddresses, sequence);
   const stopTimer = ledgerIndexDuration.startTimer();
-  await indexLedger(writePool, name, ledger, transactions, operations, effects, addressesToFetch, poolStates);
+  await indexLedger(writePool, name, ledger, transactions, operations, effects, addressesToFetch, poolStates, loop.network.networkPassphrase);
   stopTimer();
 
   for (const address of expiredAddresses) {
