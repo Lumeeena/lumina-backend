@@ -851,7 +851,7 @@ export async function getAccounts(
 
 export async function getAccountTransactions(pool: Pool, network: string, address: string, limit: number) {
   const { rows } = await pool.query<TransactionRow>(
-    `SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3`,
+    `SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, hash DESC LIMIT $3`,
     [address, network, limit]
   );
   return rows.map(mapTransaction);
@@ -859,7 +859,7 @@ export async function getAccountTransactions(pool: Pool, network: string, addres
 
 export async function getAccountOperations(pool: Pool, network: string, address: string, limit: number) {
   const { rows } = await pool.query<OperationRow>(
-    `SELECT ${OPERATION_COLUMNS} FROM operations WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3`,
+    `SELECT ${OPERATION_COLUMNS} FROM operations WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, id DESC LIMIT $3`,
     [address, network, limit]
   );
   return rows.map(mapOperation);

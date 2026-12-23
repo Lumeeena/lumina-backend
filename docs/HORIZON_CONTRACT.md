@@ -152,3 +152,29 @@ Queried by the trades indexer loop (`pollTrades`) and stored in the `trades` tab
      curl "https://horizon.stellar.org/trades?limit=1" | jq .
      ```
    - If Horizon introduces new fields or deprecates existing ones, update `shared/src/horizon.ts`, update `docs/HORIZON_CONTRACT.md`, and update tests in `horizon.test.ts`.
+
+---
+
+## 4. Soroban RPC ledger source
+
+Setting `LEDGER_SOURCE=rpc` makes the indexer read ledgers, transactions and operations from Soroban RPC's `getLedgers` instead of the three Horizon endpoints in 2.2-2.4. Every indexed network then needs a Soroban RPC URL (`SOROBAN_RPC_URL`, or `<NAME>_SOROBAN_RPC_URL` with `NETWORKS`); the indexer refuses to start without one. The ledger tip (2.1) comes from `getLatestLedger`. `RPC_LEDGER_BATCH_SIZE` (default 10, at most 200) sets how many ledgers one `getLedgers` call fetches; the forward loop then serves the following ledgers from that batch.
+
+`indexer/src/rpcLedgers.ts` decodes each ledger's `LedgerCloseMeta` into the same records Horizon returns, and they go through the same `indexLedger` write path and the same integrity audit:
+
+- **Ledgers**: `sequence`, `closed_at`, the successful and failed transaction counts, `operation_count`, base fee and base reserve, from the header and the transaction results.
+- **Transactions**: as Horizon returns them without `include_failed`, only successful transactions, with Horizon's hash, source account, sequence number, fee charged, operation count and memo (text as UTF-8, `hash` and `return` as base64).
+- **Operations**: only those of successful transactions, with Horizon's TOID ids (ledger, application order and index; failed transactions count towards the order) and Horizon's field names and formats for every operation type. The fields Horizon derives from results, ledger-entry changes and events are derived the same way: path payment amounts, liquidity pool reserves and shares, `sponsor`, and Stellar Asset Contract `asset_balance_changes`.
+
+**Identical rows.** `indexer/src/rpcLedgers.test.ts` decodes eight real testnet ledgers recorded from both sources (`indexer/src/__fixtures__/rpcLedgers.json`) and requires the ledger, transaction and operation records to be identical to Horizon's, including every operation's whole `details` document. The decoder was also compared live against Horizon on 500 testnet ledgers, 250 consecutive ledgers each from two ranges five days apart (14,650 operations, twenty operation types), with no differences.
+
+**What the RPC source does not provide:**
+
+- **Effects.** Horizon computes effects with its own processor; the RPC source writes none, so the `effects` table stays empty for ledgers indexed from RPC.
+- **`_links`.** Horizon's operation records carry links to the Horizon instance that served them. Records from RPC have none, so an operation's stored `details` lacks that key.
+- **Absolute liquidity pool state.** With Horizon as the source, the indexer also looks up each touched pool's current state on Horizon; an RPC-only indexer skips that lookup and keeps the reserves derived from the operation itself.
+
+Account and asset-issuer refreshes are not ledger ingestion and still read Horizon (`HORIZON_URL`) when it is reachable.
+
+**Retention.** An RPC serves only recent ledgers (about seven days on public providers). The RPC source suits following the tip; backfilling older history still needs Horizon or a history archive (`docs/HISTORY_ARCHIVE_BACKFILL.md`). Asking for a ledger outside the window fails with the range the RPC serves.
+
+**Protocol upgrades.** Decoding needs XDR definitions for the network's current protocol, so `@stellar/stellar-sdk` has to be upgraded with each protocol upgrade (16.4 decodes protocol 30). To refresh the fixture, record ledgers from both sources with `getLedgers` and the three Horizon endpoints and keep the same shape.

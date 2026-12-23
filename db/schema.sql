@@ -418,6 +418,8 @@ CREATE TABLE IF NOT EXISTS trustlines (
 
 CREATE TABLE IF NOT EXISTS assets (
     asset_code          TEXT NOT NULL,
+    -- SAC contract id for this asset (#592); NULL until backfilled/native.
+    contract_id         TEXT,
     asset_issuer        TEXT NOT NULL,
     holder_count        INTEGER NOT NULL DEFAULT 0,
     first_seen_ledger   BIGINT NOT NULL,
