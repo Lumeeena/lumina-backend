@@ -123,6 +123,7 @@ fragment TradeFields on Trade {
 
 fragment AssetFields on Asset {
   code
+  contractId
   issuer
   holderCount
   firstSeenLedger

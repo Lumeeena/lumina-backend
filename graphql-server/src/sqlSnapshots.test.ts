@@ -34,6 +34,7 @@ import {
 } from './db';
 import { getOperationsByAsset, searchTransactions } from './search';
 import { getTopAccountsByActivity } from './topAccounts';
+import { getTokenTransfers } from './tokenTransfers';
 import { encodeCursor } from './pagination';
 
 const SNAPSHOTS_DIR = join(__dirname, '__snapshots__');
@@ -188,6 +189,18 @@ test('SQL snapshot: getAccountTransactions representative arguments', async () =
   assert.match(q.sql, /\bLIMIT \$3\b/);
 
   verifySqlSnapshot('getAccountTransactions_representative', q.sql, q.params);
+});
+test('SQL snapshot: getAccountOperations representative arguments', async () => {
+  const { pool, getLastQuery } = fakePool();
+  const address = 'GBRPYHIL2CI537KXVHBV4Z6G7MXNGSQXN4F2XGJFFHJ3KJV3J4WKZQLQ';
+  await getAccountOperations(pool, 'mainnet', address, 20);
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [address, 'mainnet', 20]);
+  assert.match(q.sql, /WHERE source_account = \$1 AND network = \$2/);
+  // Same-ledger rows need a primary-key tiebreaker for deterministic paging.
+  assert.match(q.sql, /ORDER BY ledger DESC, id DESC/);
+  assert.match(q.sql, /\bLIMIT \$3\b/);
+  verifySqlSnapshot('getAccountOperations_representative', q.sql, q.params);
 });
 
 // ─── Transactions By Hashes SQL Snapshots ───────────────────────────────────
@@ -767,4 +780,77 @@ test('SQL snapshot: getLiquidityPoolFromDb default query', async () => {
   assert.match(q.sql, /\bnetwork\s*=\s*\$1 AND pool_id = \$2/);
   assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
   verifySqlSnapshot('getLiquidityPoolFromDb_default', q.sql, q.params);
+});
+
+// ─── Token Transfers SQL Snapshots (#590) ────────────────────────────────────
+// tokenTransfers reads the indexed SEP-41 movements. Values are bound, the
+// network is always in the predicate, and keyset pagination uses
+// (ledger, event_id) rather than OFFSET.
+
+const TT_CONTRACT = 'CAAZ6XOMTW4P3ELVQYYXEBJ5Q2YZ5ECNQ4JQKX4XQ7D4VQ2YQ6XQABC';
+const TT_ACCOUNT = 'GALICETOKENACCOUNT';
+
+test('SQL snapshot: getTokenTransfers default listing', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTokenTransfers(pool, { network: 'mainnet', limit: 20 });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', 20]);
+  assert.doesNotMatch(q.sql, /mainnet/);
+  assert.match(q.sql, /\bnetwork\s*=\s*\$1/);
+  assert.match(q.sql, /ORDER BY ledger DESC, event_id DESC/);
+  assert.match(q.sql, /LIMIT \$2/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getTokenTransfers_default', q.sql, q.params);
+});
+
+test('SQL snapshot: getTokenTransfers by contract', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTokenTransfers(pool, { network: 'mainnet', contractId: TT_CONTRACT, limit: 20 });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', TT_CONTRACT, 20]);
+  assert.doesNotMatch(q.sql, /mainnet|CAAZ6/);
+  assert.match(q.sql, /\bcontract_id\s*=\s*\$2/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getTokenTransfers_byContract', q.sql, q.params);
+});
+
+test('SQL snapshot: getTokenTransfers by account', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTokenTransfers(pool, { network: 'mainnet', account: TT_ACCOUNT, limit: 20 });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, ['mainnet', TT_ACCOUNT, 20]);
+  assert.doesNotMatch(q.sql, /mainnet|GALICE/);
+  assert.match(q.sql, /\(from_address = \$2 OR to_address = \$2\)/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getTokenTransfers_byAccount', q.sql, q.params);
+});
+
+test('SQL snapshot: getTokenTransfers filters and keyset cursor', async () => {
+  const { pool, getLastQuery } = fakePool();
+  await getTokenTransfers(pool, {
+    network: 'testnet',
+    contractId: TT_CONTRACT,
+    account: TT_ACCOUNT,
+    eventType: 'TRANSFER',
+    fromLedger: 100,
+    toLedger: 200,
+    cursor: encodeCursor('tokenTransfers', [150, '0000000150-0000000001']),
+    limit: 10,
+  });
+  const q = getLastQuery();
+  assert.deepEqual(q.params, [
+    'testnet',
+    TT_CONTRACT,
+    TT_ACCOUNT,
+    'transfer',
+    100,
+    200,
+    150,
+    '0000000150-0000000001',
+    10,
+  ]);
+  assert.doesNotMatch(q.sql, /testnet|CAAZ6|GALICE|'transfer'|0000000150/);
+  assert.match(q.sql, /\(ledger, event_id\) < \(\$7::bigint, \$8::text\)/);
+  assert.doesNotMatch(q.sql, /\bOFFSET\b/i);
+  verifySqlSnapshot('getTokenTransfers_filters_cursor', q.sql, q.params);
 });

@@ -4,7 +4,11 @@
     "paramCount": 3
   },
   "getAccountTransactions_representative": {
-    "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3",
+    "sql": "SELECT hash, network, ledger, created_at, source_account, fee_charged, operation_count, successful, memo_type, memo FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, hash DESC LIMIT $3",
+    "paramCount": 3
+  },
+  "getAccountOperations_representative": {
+    "sql": "SELECT id, network, type, transaction_hash, ledger, created_at, source_account, jsonb_build_object( 'from', details->'from', 'to', details->'to', 'amount', details->'amount', 'asset_type', details->'asset_type', 'asset_code', details->'asset_code', 'asset_issuer', details->'asset_issuer', 'starting_balance', details->'starting_balance', 'funder', details->'funder', 'account', details->'account', 'into', details->'into', 'offer_id', details->'offer_id', 'price', details->'price', 'selling_asset_type', details->'selling_asset_type', 'selling_asset_code', details->'selling_asset_code', 'selling_asset_issuer', details->'selling_asset_issuer', 'buying_asset_type', details->'buying_asset_type', 'buying_asset_code', details->'buying_asset_code', 'buying_asset_issuer', details->'buying_asset_issuer', 'bump_to', details->'bump_to', 'name', details->'name', 'value', details->'value' ) AS details FROM operations WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, id DESC LIMIT $3",
     "paramCount": 3
   },
   "getAccountsFromDb": {
@@ -174,6 +178,22 @@
   "getTableCountEstimateOrExact_ledgers": {
     "sql": "SELECT COUNT(*)::bigint AS count FROM ledgers WHERE network = $1",
     "paramCount": 1
+  },
+  "getTokenTransfers_byAccount": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND (from_address = $2 OR to_address = $2) ORDER BY ledger DESC, event_id DESC LIMIT $3",
+    "paramCount": 3
+  },
+  "getTokenTransfers_byContract": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND contract_id = $2 ORDER BY ledger DESC, event_id DESC LIMIT $3",
+    "paramCount": 3
+  },
+  "getTokenTransfers_default": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 ORDER BY ledger DESC, event_id DESC LIMIT $2",
+    "paramCount": 2
+  },
+  "getTokenTransfers_filters_cursor": {
+    "sql": "SELECT event_id, contract_id, ledger, created_at, paging_token, transaction_hash, event_type, from_address, to_address, amount, network, indexed_at FROM token_transfers WHERE network = $1 AND contract_id = $2 AND (from_address = $3 OR to_address = $3) AND event_type = $4 AND ledger >= $5 AND ledger <= $6 AND (ledger, event_id) < ($7::bigint, $8::text) ORDER BY ledger DESC, event_id DESC LIMIT $9",
+    "paramCount": 9
   },
   "getTopAccountsByActivity_all": {
     "sql": "WITH account_ops AS ( SELECT o.source_account AS account, COUNT(*) AS operation_count FROM operations o WHERE o.network = $1 GROUP BY o.source_account ), trade_legs AS ( SELECT t.base_account AS account, t.base_amount AS volume FROM trades t WHERE t.network = $1 UNION ALL SELECT t.counter_account AS account, t.counter_amount AS volume FROM trades t WHERE t.network = $1 AND t.counter_account IS NOT NULL ), account_trades AS ( SELECT tl.account, COUNT(*) AS trade_count, COALESCE(SUM(tl.volume), 0) AS total_volume FROM trade_legs tl GROUP BY tl.account ), combined AS ( SELECT COALESCE(ops.account, tr.account) AS account, COALESCE(ops.operation_count, 0) AS operation_count, COALESCE(tr.trade_count, 0) AS trade_count, COALESCE(tr.total_volume, 0) AS total_volume FROM account_ops ops FULL OUTER JOIN account_trades tr ON ops.account = tr.account ) SELECT account, operation_count, trade_count, total_volume::text AS total_volume, (operation_count + trade_count * 2)::float AS score FROM combined WHERE account IS NOT NULL ORDER BY score DESC, total_volume DESC, account ASC LIMIT $2",
