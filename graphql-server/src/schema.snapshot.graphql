@@ -21,8 +21,16 @@ enum Network {
   FUTURENET
 }
 
+"""
+Ordering direction for ledger-sequence pagination.
+
+Newest-first (`DESC`) is the default everywhere it applies: the indexer writes
+ledgers in order, so descending sequence is also descending time.
+"""
 enum LedgerOrder {
+  """Oldest first — ascending ledger sequence."""
   ASC
+  """Newest first — descending ledger sequence."""
   DESC
 }
 
@@ -60,10 +68,15 @@ type Query {
     cursor: String
     """Traversal direction from cursor; defaults to FORWARD."""
     direction: PaginationDirection = FORWARD
+    """Ledger-sequence ordering for the page; defaults to DESC (newest first)."""
     order: LedgerOrder = DESC
+    """Only transactions that succeeded or only those that failed."""
     successful: Boolean
+    """Only transactions at or after this time (ISO-8601)."""
     from: String
+    """Only transactions at or before this time (ISO-8601)."""
     to: String
+    """Only transactions submitted by this account address."""
     sourceAccount: String
     """Opt-in request for total matching count."""
     includeTotalCount: Boolean = false
@@ -111,6 +124,9 @@ type Query {
 
   """
   Browse indexed assets, ordered by holder count or recent volume.
+
+  Paginates by the `sortBy` ordering's sort key — see `PageInfo` for the
+  cursor contract.
   """
   assets(
     """Network to read; defaults to the primary network configured for this deployment."""
@@ -175,6 +191,7 @@ type Query {
   Works even after the account has been removed, and includes repeated
   creation/merge cycles. Does not require an indexed account snapshot.
   An empty page means no matching indexed history, not proof it never existed.
+  Paginates by ledger — see `PageInfo` for the cursor contract.
   """
   accountLifecycle(
     """Network to read; defaults to the primary network."""
@@ -216,6 +233,7 @@ type Query {
     cursor: String
     """Traversal direction from cursor; defaults to FORWARD."""
     direction: PaginationDirection = FORWARD
+    """Ledger-sequence ordering for the page; defaults to DESC (newest first)."""
     order: LedgerOrder = DESC
     """Opt-in request for total matching count."""
     includeTotalCount: Boolean = false
@@ -269,6 +287,7 @@ type Query {
     cursor: String
     """Traversal direction from cursor; defaults to FORWARD."""
     direction: PaginationDirection = FORWARD
+    """Ledger-sequence ordering for the page; defaults to DESC (newest first)."""
     order: LedgerOrder = DESC
   ): ContractEventPage!
 
@@ -282,10 +301,12 @@ type Query {
   An entry whose TTL has expired is reported with `state: ARCHIVED` rather than
   dropped, so a contract that has archived state is distinguishable from one
   where the key was never set. Requires Soroban RPC indexing to be enabled.
+  Paginates by last-modified ledger — see `PageInfo` for the cursor contract.
   """
   contractStorageEntries(
     """Network to read; defaults to the primary network configured for this deployment."""
     network: Network
+    """Contract whose storage entries to return."""
     contractId: String!
     """Only entries with this durability. Omit for both."""
     durability: ContractStorageDurability
@@ -302,11 +323,14 @@ type Query {
   """
   Fetch the indexed value history for one Soroban storage key, newest change first.
   The cursor is the ledger of the last returned entry. Requires Soroban RPC indexing.
+  See `PageInfo` for the cursor contract.
   """
   contractStorageKeyHistory(
     """Network to read; defaults to the primary network configured for this deployment."""
     network: Network
+    """Contract that owns the storage key."""
     contractId: String!
+    """Base64 XDR LedgerKey whose value history to return."""
     key: String!
     """Maximum page size is 100. Larger limits are rejected."""
     limit: Int = 20
@@ -401,6 +425,7 @@ type Query {
     cursor: String
     """Traversal direction from cursor; defaults to FORWARD."""
     direction: PaginationDirection = FORWARD
+    """Ledger-sequence ordering for the page; defaults to DESC (newest first)."""
     order: LedgerOrder = DESC
   ): CustomEventPage!
 
@@ -504,7 +529,8 @@ type Query {
 
   """
   Query executed trades, populated from Horizon's /trades endpoint.
-  Optionally filtered by asset pair and by account.
+  Optionally filtered by asset pair and by account. Paginates by ledger close
+  time — see `PageInfo` for the cursor contract.
   """
   trades(
     """Network to read; defaults to the primary network configured for this deployment."""
@@ -515,6 +541,8 @@ type Query {
     counterAsset: TradeAssetInput
     """Filter by account address (matches base or counter account)."""
     account: String
+    """Trade ordering: DESC (newest first) or ASC (oldest first)."""
+    order: LedgerOrder = DESC
     """Maximum page size is 100. Larger limits are rejected."""
     limit: Int = 20
     """Opaque cursor from a previous page's `pageInfo`; see `PageInfo`."""
@@ -524,27 +552,86 @@ type Query {
   ): TradePage!
 
   """
-  Indexed sell offers, ordered by price (best first) and keyset-paginated.
+  Real-time order book snapshot for a trading pair, aggregated by price level.
 
-  Offers are derived from indexed manage-offer operations: the latest
-  operation for each offer id is its current state, and a zero amount means
-  the offer was deleted. Filter by pair and/or seller; cursors are only valid
-  for this price ordering.
+  Bids and asks are separated, ordered by price (best first). Prices are expressed
+  as the ratio of the counter asset to the base asset. Empty book sides return
+  empty arrays. The snapshot is current as of the latest indexed ledger.
   """
-  offers(
+  orderBook(
     """Network to read; defaults to the primary network configured for this deployment."""
     network: Network
-    """Only offers selling this asset (`XLM` or `CODE:ISSUER`)."""
-    sellingAsset: String
-    """Only offers buying this asset (`XLM` or `CODE:ISSUER`)."""
-    buyingAsset: String
-    """Only offers created by this Stellar account address."""
-    seller: String
+    """Base asset as "CODE:ISSUER" or "XLM"."""
+    baseAsset: String!
+    """Counter asset as "CODE:ISSUER" or "XLM"."""
+    counterAsset: String!
+    """Maximum price levels per side. Defaults to 100; maximum 1000."""
+    depth: Int = 100
+  ): OrderBook!
+
+  """
+  Time-bucketed OHLC (Open, High, Low, Close) data for a trading pair.
+
+  Useful for candlestick charts. Empty buckets are represented explicitly as
+  null candles so callers can distinguish gaps in trading activity from no data.
+  Defaults to daily buckets; bucketSeconds minimum is 60 seconds, maximum 86400 (1 day).
+  """
+  priceHistory(
+    """Network to read; defaults to the primary network configured for this deployment."""
+    network: Network
+    """Base asset as "CODE:ISSUER" or "XLM"."""
+    baseAsset: String!
+    """Counter asset as "CODE:ISSUER" or "XLM"."""
+    counterAsset: String!
+    """Range start (ISO-8601). Defaults to 30 days before `to`."""
+    from: String
+    """Range end (ISO-8601). Defaults to now."""
+    to: String
+    """Bucket width in seconds (min 60, max 86400). Defaults to 86400 (daily)."""
+    bucketSeconds: Int = 86400
+  ): [PriceCandle!]!
+
+  """
+  Browse indexed liquidity pools.
+
+  Returns all pools with current reserves and fee, ordered by reserve size.
+  Paginates by reserve size — see `PageInfo` for the cursor contract.
+  """
+  liquidityPools(
+    """Network to read; defaults to the primary network configured for this deployment."""
+    network: Network
     """Maximum page size is 100. Larger limits are rejected."""
     limit: Int = 20
     """Opaque cursor from a previous page's `pageInfo`; see `PageInfo`."""
     cursor: String
-  ): OfferPage!
+    """Opt-in request for total matching count."""
+    includeTotalCount: Boolean = false
+  ): LiquidityPoolPage!
+
+  """Get a single liquidity pool by pool ID."""
+  liquidityPool(
+    """Network to read; defaults to the primary network configured for this deployment."""
+    network: Network
+    """Pool ID."""
+    poolId: String!
+  ): LiquidityPool
+
+  """
+  Browse liquidity pools an account participates in.
+
+  Returns pools where the account holds shares, with the account's share amount.
+  Paginates by reserve size — see `PageInfo` for the cursor contract.
+  """
+  accountLiquidityPools(
+    """Network to read; defaults to the primary network configured for this deployment."""
+    network: Network
+    """Account address."""
+    account: String!
+    """Maximum page size is 100. Larger limits are rejected."""
+    limit: Int = 20
+    """Opaque cursor from a previous page's `pageInfo`; see `PageInfo`."""
+    cursor: String
+  ): LiquidityPoolPage!
 
   """
   Effects on one account, newest first: what each operation actually did to
@@ -799,18 +886,27 @@ type LedgerPage {
 
 """Indexed and missing contiguous segments within a requested ledger range."""
 type LedgerCoverage {
+  """Network these coverage numbers describe."""
   network: Network!
+  """First ledger in the requested inclusive range."""
   startLedger: Int!
+  """Last ledger in the requested inclusive range."""
   endLedger: Int!
+  """True when every sequence in `[startLedger, endLedger]` is indexed."""
   complete: Boolean!
+  """How many ledgers in the range are indexed."""
   indexedLedgerCount: Int!
+  """Contiguous ledger intervals that are indexed, ascending."""
   indexedRanges: [LedgerSequenceRange!]!
+  """Contiguous ledger intervals in the range that are missing, ascending."""
   gaps: [LedgerSequenceRange!]!
 }
 
 """An inclusive contiguous ledger interval."""
 type LedgerSequenceRange {
+  """First ledger in the interval."""
   startLedger: Int!
+  """Last ledger in the interval."""
   endLedger: Int!
 }
 
@@ -838,26 +934,37 @@ type ContractEventPage {
   pageInfo: PageInfo!
 }
 
+"""A page of indexed Soroban contract storage entries."""
 type ContractStorageEntryPage {
+  """The rows on this page."""
   items: [ContractStorageEntry!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
 }
 
 """A page of changes to one contract storage key, newest first."""
 type ContractStorageKeyHistoryPage {
+  """The rows on this page."""
   items: [ContractStorageKeyHistoryEntry!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
 }
 
 """One value recorded for a storage key."""
 type ContractStorageKeyHistoryEntry {
+  """Decoded value at that ledger, or null if it could not be decoded."""
   value: String
+  """Ledger in which this value was written."""
   ledger: Int!
+  """When that ledger closed (ISO-8601)."""
   createdAt: String!
 }
 
+"""A page of indexed assets."""
 type AssetPage {
+  """The rows on this page."""
   items: [Asset!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
 }
 
@@ -965,8 +1072,12 @@ type Account {
     """How many to return. Defaults to 10."""
     limit: Int = 10
   ): [Transaction!] @deprecated(reason: "Use Query.transactions(sourceAccount:, limit:, cursor:) for pagination. Removal review no earlier than 2027-02-17.")
+  """
+  Operations submitted by this account, newest first. Not paginated — a fixed
+  `limit`, for a sidebar.
+  """
   operations(
-    """Maximum page size is 100. Larger limits are rejected."""
+    """How many to return. Defaults to 10."""
     limit: Int = 10
   ): [Operation!] @deprecated(reason: "Use Query.operations(account:, limit:, cursor:) for pagination. Removal review no earlier than 2027-02-17.")
   """Signers on this account, heaviest first; empty until the indexer has recorded any."""
@@ -1139,7 +1250,9 @@ moved to cold storage ("archived") when their TTL runs out. TEMPORARY entries
 are evicted outright and therefore never come back as ARCHIVED.
 """
 enum ContractStorageDurability {
+  """Survives ledger close; may be archived when its TTL expires."""
   PERSISTENT
+  """Evicted at ledger close; never archived."""
   TEMPORARY
 }
 
@@ -1171,11 +1284,14 @@ still has it. `key` is the base64 XDR LedgerKey that addresses the entry and
 round-trips into a Soroban `getLedgerEntries` call.
 """
 type ContractStorageEntry {
+  """Contract (`C...`) that owns this entry."""
   contractId: String!
 
   """Base64 XDR LedgerKey addressing this entry."""
   key: String!
+  """Whether the entry persists across ledger close or is temporary."""
   durability: ContractStorageDurability!
+  """Whether the entry is currently live or has been archived."""
   state: ContractStorageEntryState!
 
   """Decoded native value as a JSON string, or null when archived."""
@@ -1385,6 +1501,9 @@ type ContractSchema {
 
 # ─── Asset analytics ─────────────────────────────────────────────────────────
 
+"""
+Ordering for the `assets` listing.
+"""
 enum AssetSort {
   """
   Sort by holder count, descending.
@@ -1400,10 +1519,15 @@ enum AssetSort {
 A Stellar asset with holder count and volume statistics.
 """
 type Asset {
+  """Asset code, e.g. `USDC`; `XLM` for the native asset."""
   code: String!
+  """Issuing account address; null for the native asset."""
   issuer: String!
+  """Indexed accounts holding a non-zero balance of this asset."""
   holderCount: Int!
+  """Lowest ledger in which this asset was observed."""
   firstSeenLedger: Int!
+  """Highest ledger in which this asset saw activity."""
   lastActivityLedger: Int!
   """
   Recent volume (last 7 days) in the asset's base units.
@@ -1474,7 +1598,9 @@ type VolumeBucket {
 Balance history for an account and asset, derived from operations.
 """
 type BalanceHistory {
+  """Account address the history belongs to."""
   address: String!
+  """Asset tracked, as `CODE:ISSUER` or `XLM`."""
   asset: String!
   """
   Time range start (ISO-8601).
@@ -1514,8 +1640,11 @@ type BalanceSnapshot {
 Asset input filter for querying trades.
 """
 input TradeAssetInput {
+  """Asset type as Horizon reports it, e.g. `credit_alphanum4`."""
   assetType: String
+  """Asset code; null for the native asset."""
   assetCode: String
+  """Issuing account address; null for the native asset."""
   assetIssuer: String
 }
 
@@ -1524,25 +1653,45 @@ An executed trade between two assets on the Stellar network.
 Populated from Horizon's /trades endpoint.
 """
 type Trade {
+  """Horizon's trade id."""
   id: String!
+  """Horizon's paging token for this trade."""
   pagingToken: String!
+  """When the ledger containing this trade closed (ISO-8601)."""
   ledgerCloseTime: String!
+  """Trade type as Horizon reports it, e.g. `orderbook` or `liquidity_pool`."""
   tradeType: String!
+  """Account on the base-asset side of the trade."""
   baseAccount: String!
+  """Base-asset amount, as a decimal string."""
   baseAmount: String!
+  """Base asset type as Horizon reports it."""
   baseAssetType: String!
+  """Base asset code; null for the native asset."""
   baseAssetCode: String
+  """Base asset issuer; null for the native asset."""
   baseAssetIssuer: String
+  """Offer id on the base side, when the trade came from the order book."""
   baseOfferId: String
+  """Account on the counter-asset side, when reported."""
   counterAccount: String
+  """Counter-asset amount, as a decimal string."""
   counterAmount: String!
+  """Counter asset type as Horizon reports it."""
   counterAssetType: String!
+  """Counter asset code; null for the native asset."""
   counterAssetCode: String
+  """Counter asset issuer; null for the native asset."""
   counterAssetIssuer: String
+  """Offer id on the counter side, when the trade came from the order book."""
   counterOfferId: String
+  """True when the base account sold base for counter; null when unknown."""
   baseIsSeller: Boolean
+  """Execution price as a decimal string, when reported."""
   price: String
+  """Price numerator, when reported as a fraction."""
   priceNumerator: String
+  """Price denominator, when reported as a fraction."""
   priceDenominator: String
 }
 
@@ -1550,39 +1699,86 @@ type Trade {
 A page of trades, ordered by ledger close time descending.
 """
 type TradePage {
+  """The rows on this page."""
   items: [Trade!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
 }
 
-# ─── Offers (#219) ────────────────────────────────────────────────────────────
-
-"""One indexed order-book offer, in price-first order."""
-type Offer {
-  """Stellar offer id; stable across updates to the same offer."""
-  id: String!
-  """Account that created or last updated the offer."""
-  seller: String!
-  """Asset being sold (`XLM` or `CODE:ISSUER`)."""
-  sellingAsset: String!
-  """Asset being bought (`XLM` or `CODE:ISSUER`)."""
-  buyingAsset: String!
-  """Remaining amount being sold, as a decimal string."""
-  amount: String!
-  """Price (selling/buying) as a decimal string; the book's primary sort key."""
+"""An order book level aggregating multiple offers."""
+type OrderBookLevel {
+  """Price at this level (counter/base)."""
   price: String!
-  """Price numerator, when Horizon supplied a rational price."""
-  priceNumerator: String
-  """Price denominator, when Horizon supplied a rational price."""
-  priceDenominator: String
-  """Ledger containing the latest operation for this offer."""
-  ledger: Int!
-  """ISO-8601 time that ledger closed."""
-  createdAt: String!
+  """Sum of all amounts offered at this price."""
+  amount: String!
+  """Count of offers at this price level."""
+  offerCount: Int!
 }
 
-"""A page of offers, ordered by price ascending then id ascending."""
-type OfferPage {
-  items: [Offer!]!
+"""
+A complete order book snapshot for a trading pair.
+
+Both `bids` and `asks` are sorted by price with the best prices first (highest for bids,
+lowest for asks). Precision is preserved as decimal strings.
+"""
+type OrderBook {
+  """Bid side (accounts offering to buy base in exchange for counter)."""
+  bids: [OrderBookLevel!]!
+  """Ask side (accounts offering to sell base in exchange for counter)."""
+  asks: [OrderBookLevel!]!
+  """When this snapshot was indexed (ISO-8601)."""
+  indexedAt: String!
+}
+
+"""
+One OHLC candle representing trading activity within a time bucket.
+
+When no trades occur in a bucket, `open`, `high`, `low`, and `close` are null
+but the candle is still present, allowing gap detection.
+"""
+type PriceCandle {
+  """Bucket start time (ISO-8601)."""
+  time: String!
+  """First trade price in the bucket, or null if no trades."""
+  open: String
+  """Highest trade price in the bucket, or null if no trades."""
+  high: String
+  """Lowest trade price in the bucket, or null if no trades."""
+  low: String
+  """Last trade price in the bucket, or null if no trades."""
+  close: String
+  """Sum of base asset volume in the bucket."""
+  volume: String!
+}
+
+"""Details of one liquidity pool."""
+type LiquidityPool {
+  """Unique pool ID."""
+  id: String!
+  """First asset in the pool as "CODE:ISSUER" or "XLM"."""
+  assetA: String!
+  """Second asset in the pool as "CODE:ISSUER" or "XLM"."""
+  assetB: String!
+  """Fee in basis points (e.g., 30 for 0.3%)."""
+  fee: Int!
+  """Reserve amount of asset A."""
+  reserveA: String!
+  """Reserve amount of asset B."""
+  reserveB: String!
+  """Total pool shares outstanding."""
+  totalShares: String!
+  """
+  This account's share of the pool, if queried via
+  `accountLiquidityPools`. Null otherwise.
+  """
+  accountShares: String
+}
+
+"""A page of liquidity pools."""
+type LiquidityPoolPage {
+  """The rows on this page."""
+  items: [LiquidityPool!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
 }
 
@@ -2030,6 +2226,7 @@ type ContractDeployment {
   deployedAt: String!
   """Other contracts sharing the same wasm code."""
   sharedWasmContracts(
+    """Maximum contracts to return. Defaults to 10."""
     limit: Int = 10
   ): [ContractDeployment!]
 }
@@ -2101,7 +2298,10 @@ extend type Query {
   """
   List signers and sponsorship weights configured on a Stellar account.
   """
-  accountSigners(address: String!): [Signer!]! @deprecated(reason: "Use `Account.signers` via `account(address:)` instead. Removal planned for 2027-05-19.")
+  accountSigners(
+    """Account address whose signers to list."""
+    address: String!
+  ): [Signer!]! @deprecated(reason: "Use `Account.signers` via `account(address:)` instead. Removal planned for 2027-05-19.")
 
   # Issue #226
   """
@@ -2150,7 +2350,8 @@ extend type Query {
   # Issue #227
   """
   List indexed Soroban contract deployments, newest first, paginated by cursor
-  up to `limit` rows per page (maximum 100).
+  up to `limit` rows per page (maximum 100). See `PageInfo` for the cursor
+  contract.
   """
   contracts(
     """Network to read; defaults to the primary network configured for this deployment."""
@@ -2221,6 +2422,7 @@ extend type Query {
   Indexed claimable balances with claim predicates evaluated against the request
   time, ordered newest first by creation ledger and balance ID. At least one of
   `claimant`, `sponsor`, or `asset` is required. Maximum page size is 100.
+  Paginates by `(createdLedger, id)` — see `PageInfo` for the cursor contract.
   """
   claimableBalances(
     """Network to read; defaults to the primary network configured for this deployment."""
@@ -2283,18 +2485,27 @@ extend type Query {
 
 """Lookback window for the `topAccounts` activity leaderboard."""
 enum TopAccountsWindow {
+  """Last 24 hours of indexed activity."""
   DAY_1
+  """Last 7 days of indexed activity."""
   DAY_7
+  """Last 30 days of indexed activity."""
   DAY_30
+  """All indexed history, with no time bound."""
   ALL
 }
 
 """An account ranked by indexed operation and trade activity."""
 type TopAccount {
+  """Stellar account address (`G...`)."""
   account: String!
+  """Operations submitted by this account in the window."""
   operationCount: Int!
+  """Trades involving this account in the window."""
   tradeCount: Int!
+  """Total trade volume in the window, as a decimal string."""
   totalVolume: String!
+  """Composite activity score used for ranking; higher ranks first."""
   score: Float!
 }
 
@@ -2302,13 +2513,17 @@ type TopAccount {
 
 """Lifecycle status of an indexed claimable balance."""
 enum ClaimableBalanceStatus {
+  """Still claimable; no claim or clawback has been observed."""
   UNCLAIMED
+  """Claimed by one of its claimants."""
   CLAIMED
+  """Returned to the sponsor by the clawback of a failed claim."""
   CLAWED_BACK
 }
 
 """A claimant listed on a claimable balance and whether its predicate holds now."""
 type ClaimableBalanceClaimant {
+  """Account address authorized to claim via this predicate."""
   destination: String!
   """Raw claim predicate as serialized JSON."""
   predicate: String!
@@ -2318,17 +2533,29 @@ type ClaimableBalanceClaimant {
 
 """An indexed Stellar claimable balance with evaluated claimability."""
 type ClaimableBalance {
+  """Network this balance belongs to."""
   network: String!
+  """Claimable balance id, unique within its network."""
   id: String!
+  """Asset held, as `CODE:ISSUER` or `XLM`."""
   asset: String!
+  """Amount held, as a decimal string."""
   amount: String!
+  """Account that sponsored this balance; null when none is recorded."""
   sponsor: String
+  """Lifecycle status: unclaimed, claimed, or clawed back."""
   status: ClaimableBalanceStatus!
+  """Account that claimed it, when claimed."""
   claimedBy: String
+  """When the claim closed (ISO-8601), when claimed."""
   claimedAt: String
+  """Ledger the claim closed in, when claimed."""
   claimedLedger: Int
+  """Ledger this balance was created in."""
   createdLedger: Int!
+  """When the balance was created (ISO-8601)."""
   createdAt: String!
+  """Claimants and whether each predicate holds at evaluation time."""
   claimants: [ClaimableBalanceClaimant!]!
   """Whether the queried claimant (or any claimant when unfiltered) can claim now."""
   claimableNow: Boolean
@@ -2336,7 +2563,9 @@ type ClaimableBalance {
 
 """One keyset-paginated page of claimable balances."""
 type ClaimableBalancePage {
+  """The rows on this page."""
   items: [ClaimableBalance!]!
+  """Where to resume; see `PageInfo`."""
   pageInfo: PageInfo!
   """ISO 8601 timestamp against which all `claimableNow` values on this page were evaluated."""
   evaluatedAt: String!
