@@ -99,7 +99,7 @@ describe('Query.contractsPage (#382)', () => {
     let cursor: string | null = null;
     let pages = 0;
 
-    while (true) {
+    for (;;) {
       const page = await resolvers.Query.contractsPage(
         {},
         { limit: 2, cursor },

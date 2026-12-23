@@ -50,6 +50,20 @@ groups:
         annotations:
           summary: "Indexer loops are erroring repeatedly"
 
+      - alert: RegistryDiscoveryFailing
+        # A failed poll keeps the last discovered contract list, so indexing
+        # looks healthy while newly registered contracts are missed. Discovery
+        # polls about once a minute, far below the rate IndexingErrorRateHigh
+        # needs. The hold is longer than the window, so one failed poll clears
+        # on its own and only repeated failures alert.
+        expr: increase(lumina_indexing_errors_total{loop="registry"}[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Registry discovery keeps failing; the indexer is on a stale contract list"
+          runbook: "See README — 'Registry discovery is failing'"
+
       - alert: DatabasePoolErrors
         # SLO: Database pool errors should be minimal
         expr: increase(lumina_indexer_db_pool_errors_total[5m]) > 0
@@ -125,6 +139,25 @@ groups:
           severity: warning
         annotations:
           summary: "A scheduled database export failed"
+
+      - alert: WebhookDeliveriesDeadLettered
+        # Each dead letter is an event a customer will never receive, so there
+        # is no hold. The attempts counter is used because it covers both ways a
+        # delivery is dead-lettered: retries exhausted, and a URL that no longer
+        # passes validation. increase() cannot see the first event of a series
+        # that did not exist before, which the second half of the rule catches.
+        expr: |
+          sum(increase(lumina_graphql_webhook_delivery_attempts_total{outcome="dead_lettered"}[15m])) > 0
+            or
+          sum(
+            lumina_graphql_webhook_delivery_attempts_total{outcome="dead_lettered"}
+              unless lumina_graphql_webhook_delivery_attempts_total{outcome="dead_lettered"} offset 15m
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Webhook deliveries were dead-lettered; customers are missing events"
+          runbook: "See README — 'Webhook deliveries are dead-lettered'"
 
       - alert: GraphQLDatabasePoolErrors
         # SLO: Database pool errors should be minimal

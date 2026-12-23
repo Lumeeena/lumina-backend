@@ -851,7 +851,7 @@ export async function getAccounts(
 
 export async function getAccountTransactions(pool: Pool, network: string, address: string, limit: number) {
   const { rows } = await pool.query<TransactionRow>(
-    `SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3`,
+    `SELECT ${TRANSACTION_COLUMNS} FROM transactions WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, hash DESC LIMIT $3`,
     [address, network, limit]
   );
   return rows.map(mapTransaction);
@@ -859,7 +859,7 @@ export async function getAccountTransactions(pool: Pool, network: string, addres
 
 export async function getAccountOperations(pool: Pool, network: string, address: string, limit: number) {
   const { rows } = await pool.query<OperationRow>(
-    `SELECT ${OPERATION_COLUMNS} FROM operations WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC LIMIT $3`,
+    `SELECT ${OPERATION_COLUMNS} FROM operations WHERE source_account = $1 AND network = $2 ORDER BY ledger DESC, id DESC LIMIT $3`,
     [address, network, limit]
   );
   return rows.map(mapOperation);
@@ -1672,6 +1672,15 @@ export interface ContractDeploymentRow {
   wasm_hash: string;
   deployed_ledger: number;
   deployed_at: string;
+  registration?: RegistryRegistrationRow | null;
+}
+
+export interface RegistryRegistrationRow {
+  name: string;
+  categories: string[];
+  stake: string;
+  verification: string | null;
+  active: boolean;
 }
 
 export async function getContractDeployment(
@@ -1680,12 +1689,38 @@ export async function getContractDeployment(
   contractId: string
 ): Promise<ContractDeploymentRow | null> {
   const { rows } = await pool.query<ContractDeploymentRow>(
-    `SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at
-     FROM contract_deployments
-     WHERE network = $1 AND contract_id = $2`,
+    `SELECT d.contract_id, d.deployer, d.wasm_hash, d.deployed_ledger, d.deployed_at,
+            r.name AS registration_name, r.categories AS registration_categories,
+            r.stake AS registration_stake, r.verification AS registration_verification,
+            r.active AS registration_active
+     FROM contract_deployments d
+     LEFT JOIN registry_registrations r ON r.network = d.network AND r.contract_id = d.contract_id
+     WHERE d.network = $1 AND d.contract_id = $2`,
     [network, contractId]
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  return row ? withRegistration(row as ContractDeploymentRow & Record<string, unknown>) : null;
+}
+
+function withRegistration(row: ContractDeploymentRow & Record<string, unknown>): ContractDeploymentRow {
+  return { ...row, registration: row.registration_name ? {
+    name: row.registration_name as string,
+    categories: (row.registration_categories as string[]) ?? [],
+    stake: String(row.registration_stake ?? 0),
+    verification: row.registration_verification as string | null,
+    active: Boolean(row.registration_active),
+  } : null };
+}
+
+export async function getRegistryActivity(pool: Pool, network: string, limit: number, cursor?: number, type?: string | null) {
+  const params: unknown[] = [network];
+  const where = ['network = $1'];
+  if (type) { params.push(type); where.push(`type = $${params.length}`); }
+  if (cursor) { params.push(cursor); where.push(`id < $${params.length}`); }
+  params.push(limit);
+  const { rows } = await pool.query(`SELECT id, contract_id, type, ledger, transaction_hash, details
+    FROM registry_activity WHERE ${where.join(' AND ')} ORDER BY ledger DESC, id DESC LIMIT $${params.length}`, params);
+  return rows;
 }
 
 export async function getContracts(
@@ -1702,14 +1737,17 @@ export async function getContracts(
   }
   params.push(limit);
   const { rows } = await pool.query<ContractDeploymentRow>(
-    `SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at
-     FROM contract_deployments
-     WHERE ${conditions.join(' AND ')}
+    `SELECT d.contract_id, d.deployer, d.wasm_hash, d.deployed_ledger, d.deployed_at,
+       r.name AS registration_name, r.categories AS registration_categories, r.stake AS registration_stake,
+       r.verification AS registration_verification, r.active AS registration_active
+     FROM contract_deployments d LEFT JOIN registry_registrations r
+       ON r.network=d.network AND r.contract_id=d.contract_id
+     WHERE d.${conditions.join(' AND d.').replace('d.network', 'network')}
      ORDER BY deployed_ledger DESC
      LIMIT $${params.length}`,
     params
   );
-  return rows;
+  return rows.map(row => withRegistration(row as ContractDeploymentRow & Record<string, unknown>));
 }
 
 export async function getContractsPage(
@@ -1725,14 +1763,17 @@ export async function getContractsPage(
   params.push(limit);
 
   const { rows } = await pool.query<ContractDeploymentRow>(
-    `SELECT contract_id, deployer, wasm_hash, deployed_ledger, deployed_at
-     FROM contract_deployments
-     WHERE ${conditions.join(' AND ')}
+    `SELECT d.contract_id, d.deployer, d.wasm_hash, d.deployed_ledger, d.deployed_at,
+       r.name AS registration_name, r.categories AS registration_categories, r.stake AS registration_stake,
+       r.verification AS registration_verification, r.active AS registration_active
+     FROM contract_deployments d LEFT JOIN registry_registrations r
+       ON r.network=d.network AND r.contract_id=d.contract_id
+     WHERE d.${conditions.join(' AND d.').replace('d.network', 'network')}
      ORDER BY deployed_ledger DESC, contract_id DESC
      LIMIT $${params.length}`,
     params
   );
-  return rows;
+  return rows.map(row => withRegistration(row as ContractDeploymentRow & Record<string, unknown>));
 }
 
 export async function getSharedWasmContracts(
